@@ -30,7 +30,7 @@ tools.defs = {
     description = "Delete a file or a folder (with its contents).",
     input_schema = schema({ path = str("Path to delete") }, { "path" }) },
   { name = "run_lua", kind = "exec",
-    description = "Run Lua (5.2/5.3) on this computer and return what it prints and returns. Available: string, table, math, os.time/clock/date, unicode, json.encode/decode, component (list, invoke, proxy, methods, doc, type), computer.uptime/freeMemory/totalMemory/energy/maxEnergy, fs.read/list/exists/isDirectory/size (read-only), sleep(seconds). Use it for loops over many machines or to compute things. Code that runs about 5 s without calling sleep() or a component is stopped by the machine.",
+    description = "Run Lua (5.2/5.3) on this computer and return what it prints and returns. Available: string, table, math, os.time/clock/date, unicode, json.encode/decode, component (list, invoke, proxy, methods, doc, type), computer.uptime/freeMemory/totalMemory/energy/maxEnergy, fs.read/list/exists/isDirectory/size (read-only), sleep(seconds). Use it for loops over many machines or to compute things. Code that runs about 5 s without calling sleep() or a component is stopped by the machine. The internet card, EEPROM writes, raw calls on the boot drive and the API key/settings files are not available.",
     input_schema = schema({ code = str("Lua source; `return` values are shown") }, { "code" }) },
   { name = "list_components", kind = "read",
     description = "List the components attached to this computer (cards, screens, Adapters with the machines next to them, e.g. GregTech machines as gt_machine). Returns type and full address.",
@@ -39,7 +39,7 @@ tools.defs = {
     description = "Show the methods of one component with their documentation.",
     input_schema = schema({ address = str("Full address or a unique prefix (3+ characters)") }, { "address" }) },
   { name = "call_component", kind = "call",
-    description = "Call a method of a component, e.g. read a GregTech machine through an Adapter (getSensorInformation, getEUStored, isMachineActive ...). Returns the results.",
+    description = "Call a method of a component, e.g. read a GregTech machine through an Adapter (getSensorInformation, getEUStored, isMachineActive ...). Returns the results. The internet card, EEPROM writes and raw calls on the boot drive are refused.",
     input_schema = schema({ address = str("Full address or unique prefix"), method = str("Method name"),
       args = O({ type = "array", description = "Arguments in order", items = O({}) }) }, { "address", "method" }) },
   { name = "update_tasks", kind = "meta",
@@ -76,12 +76,48 @@ local function abs(p)
 end
 
 local function secret(p)
-  p = abs(p)
+  p = abs(p):lower()
   return p:sub(1, 13) == "/claude/data/" and (p:find("key", 14, true) or p:find("settings", 14, true))
 end
 local function osFile(p)
-  p = abs(p)
+  p = abs(p):lower()
   return p == "/init.lua" or (p:sub(1, 8) == "/claude/" and p:sub(1, 13) ~= "/claude/data/")
+end
+
+-- Components the tools may never use, in any permission mode (Bypass too):
+--   internet card: it could send the key or anything else off the computer
+--   EEPROM writes: could make the computer unbootable (/flash is the user's command)
+--   raw calls on the boot drive: they would bypass the key and OS-file rules of the file tools
+local EEPROM_WRITES = { set = true, setData = true, setLabel = true, makeReadonly = true }
+function tools.guard(addr, method)
+  local ok, t = pcall(component.type, addr)
+  t = ok and t or nil
+  if t == "internet" then return "the internet card is reserved for Claude OS itself" end
+  if t == "eeprom" and EEPROM_WRITES[method] then return "writing the EEPROM is reserved for the user (/flash)" end
+  if t == "filesystem" and addr == fs.resolve("/") then
+    return "raw access to the boot drive is not allowed; use the file tools (or fs.read in Lua)"
+  end
+end
+
+local function guardedInvoke(addr, method, ...)
+  local why = tools.guard(addr, method)
+  if why then error(why, 2) end
+  return component.invoke(addr, method, ...)
+end
+
+local function guardedProxy(addr)
+  local t = component.type(addr)
+  if not t then return nil, "no such component" end
+  local p = { address = addr, type = t, slot = component.slot(addr) }
+  for name in pairs(component.methods(addr)) do
+    p[name] = function(...) return guardedInvoke(addr, name, ...) end
+  end
+  return p
+end
+
+local function guardedRead(path)
+  if secret(path) then return nil, "the API key and settings are off limits" end
+  return fs.read(path)
 end
 
 -- Compact, bounded rendering of Lua values.
@@ -175,6 +211,12 @@ function tools.permission(name, input, mode, conv, settings)
     return "deny", "the API key and settings are off limits"
   end
   if kind == "read" or kind == "meta" then return "allow" end
+  if name == "call_component" then
+    local addr, rerr = tools.resolve(input.address)
+    if not addr then return "deny", rerr end
+    local why = tools.guard(addr, tostring(input.method))
+    if why then return "deny", why end
+  end
   if name == "call_component" and settings.auto_read_calls and readLike(tostring(input.method)) and mode ~= "plan" then
     return "allow"
   end
@@ -314,12 +356,12 @@ function impl.run_lua(input, ctx)
     string = copy(string), table = copy(table), math = copy(math), unicode = copy(unicode),
     os = { time = os.time, clock = os.clock, date = os.date },
     json = { encode = json.encode, decode = json.decode, null = json.null },
-    component = { list = component.list, invoke = component.invoke, proxy = component.proxy,
+    component = { list = component.list, invoke = guardedInvoke, proxy = guardedProxy,
       type = component.type, methods = component.methods, doc = component.doc, slot = component.slot,
       fields = component.fields },
     computer = { uptime = computer.uptime, freeMemory = computer.freeMemory, totalMemory = computer.totalMemory,
       energy = computer.energy, maxEnergy = computer.maxEnergy, address = computer.address },
-    fs = { read = fs.read, list = fs.list, exists = fs.exists, isDirectory = fs.isDirectory, size = fs.size },
+    fs = { read = guardedRead, list = fs.list, exists = fs.exists, isDirectory = fs.isDirectory, size = fs.size },
     sleep = function(s) coroutine.yield(SLEEP, tonumber(s) or 0) end,
     coroutine = copy(coroutine),
   }
@@ -405,6 +447,8 @@ function impl.call_component(input, ctx)
       args[k] = v
     end
   end
+  local why = tools.guard(addr, input.method)
+  if why then return "not allowed: " .. why, true end
   local r = table.pack(pcall(component.invoke, addr, input.method, table.unpack(args, 1, n)))
   if not r[1] then return "error: " .. tostring(r[2]), true end
   if r.n == 1 then return "(no results)" end

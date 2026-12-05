@@ -5,11 +5,11 @@ gfx.lua 4879
 md.lua 22081
 edit.lua 7399
 store.lua 9123
-tools.lua 20669
+tools.lua 22745
 agent.lua 18495
-ui.lua 21934
+ui.lua 21949
 setup.lua 10978
-app.lua 25005
+app.lua 25915
 init.lua 21395
 bios.lua 3798
 claude-install.lua 6083

@@ -430,7 +430,7 @@ local HELP = {
   "",
   "Commands",
   "  /new  /compact  /model <id>  /effort <level>  /mode <name>  /rename <title>  /cost  /clear-tasks",
-  "  /key (enter the API key again)  /flash (write the Claude BIOS to the EEPROM)  /log  /reboot",
+  "  /key (enter the API key again)  /flash (write the Claude BIOS to the EEPROM)  /log  /lock /unlock  /reboot",
   "",
   "Permission modes",
   "  Default: reads run, Claude asks before writing files, running Lua or calling components",

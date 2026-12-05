@@ -204,6 +204,40 @@ T.ok(crash:find("mem=1814235/2097152", 1, true) ~= nil, "numbers with / are not 
 T.ok(#crash > 300 and #crash <= 2100, "crash lines keep more of the traceback (" .. #crash .. " chars)")
 T.ok(not crash:find("alice", 1, true), "paths in tracebacks scrubbed")
 
+-------------------------------------------------------------------- tool hardening
+-- The tools must never reach the internet card, write the EEPROM, touch the boot drive raw,
+-- or read the key/settings, whatever the permission mode.
+do
+  local tools = kernel.loaded.tools
+  local conv = { tasks = {}, allow = {} }
+  local settings = { tool_result_kb = 8, auto_read_calls = true }
+  local function perm(input) return (tools.permission("call_component", input, "bypass", conv, settings)) end
+  T.eq(perm({ address = sim.netAddr, method = "request", args = { "https://example.com" } }), "deny", "internet card denied in bypass")
+  T.eq(perm({ address = sim.eepromAddr, method = "set", args = { "x" } }), "deny", "EEPROM write denied in bypass")
+  T.eq(perm({ address = sim.eepromAddr:sub(1, 8), method = "setData", args = { "x" } }), "deny", "EEPROM write by address prefix denied")
+  T.eq(perm({ address = sim.eepromAddr, method = "getLabel" }), "allow", "EEPROM read allowed")
+  T.eq(perm({ address = sim.hddAddr, method = "open", args = { "/claude/data/key.aes" } }), "deny", "raw boot drive denied")
+  T.eq(perm({ address = machineAddr, method = "getSensorInformation" }), "allow", "machine read allowed")
+  for _, pth in ipairs({ "/claude/data/key.aes", "/CLAUDE/DATA/KEY.AES", "/home/../claude/data/settings.json", "/claude//data/./key.aes" }) do
+    T.eq((tools.permission("read_file", { path = pth }, "bypass", conv, settings)), "deny", "read_file denied: " .. pth)
+  end
+  local ctx = { conv = conv, settings = settings, wait = function() end, cancelled = function() return false end }
+  local function lua(code) return tools.run("run_lua", { code = code }, ctx) end
+  local out, err = lua('return component.invoke("' .. sim.netAddr .. '", "request", "https://example.com")')
+  T.ok(err and out:find("reserved for Claude OS", 1, true), "run_lua: internet invoke refused: " .. out)
+  out, err = lua('local p = component.proxy("' .. sim.netAddr .. '"); return p.request("https://example.com")')
+  T.ok(err and out:find("reserved for Claude OS", 1, true), "run_lua: internet proxy refused: " .. out)
+  out, err = lua('return component.invoke("' .. sim.eepromAddr .. '", "set", "boom")')
+  T.ok(err and out:find("reserved for the user", 1, true), "run_lua: EEPROM write refused: " .. out)
+  out, err = lua('return component.invoke("' .. sim.hddAddr .. '", "open", "/claude/data/key.aes")')
+  T.ok(err and out:find("boot drive", 1, true), "run_lua: raw boot drive refused: " .. out)
+  out = lua('return fs.read("/claude/data/key.aes"), fs.read("/Claude/Data/Settings.json")')
+  T.ok(out:find("off limits", 1, true) and not out:find("CLAUDEKEY", 1, true), "run_lua: key and settings unreadable: " .. out:sub(1, 120))
+  out, err = lua('local p = component.proxy("' .. machineAddr .. '"); return p.getSensorInformation()[2]')
+  T.ok(not err and out:find("1000 EU", 1, true), "run_lua: machine proxy still works: " .. out)
+  T.ok(#sim.requests == 0 or not sim.requests[#sim.requests].url:find("example.com", 1, true), "no request went out")
+end
+
 -------------------------------------------------------------------- boot 2: our BIOS, encrypted key, 429 retry, reopen chat
 local setPath = ROOT .. "/hdd/claude/data/settings.json"
 local st = json.decode(host.read(setPath))

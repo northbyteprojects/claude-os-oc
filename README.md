@@ -238,7 +238,8 @@ right-click to delete it.
 
 **Commands**: `/new`, `/compact` (replace the history with a summary), `/model <name>`,
 `/effort <low|medium|high|xhigh|max>`, `/mode <default|accept|plan|bypass>`, `/rename <title>`,
-`/cost`, `/clear-tasks`, `/key`, `/flash`, `/update`, `/log`, `/system <text>`, `/reboot`, `/help`.
+`/cost`, `/clear-tasks`, `/key`, `/flash`, `/update`, `/log`, `/lock` (only you can use the computer),
+`/unlock`, `/system <text>`, `/reboot`, `/help`.
 
 **Permission modes.** Default: reading files and listing components run at once; writing files,
 running Lua and calling components ask first. Methods whose names start with get, is, has, list,
@@ -295,8 +296,17 @@ conversations themselves are never logged.
   anyone with access to the server files (or OpenComputers' file access) can read a plain-text
   key. Requests leave from the server. Use a **dedicated key with a spend limit**, and consider
   the passphrase encryption (tier 2+ Data Card); the passphrase is never stored.
-- Claude can run Lua and call components when you allow it. Bypass mode allows everything;
-  use it only on a computer where that is fine.
+- Claude can run Lua and call components when you allow it. Whatever the mode (Bypass too),
+  its tools can never use the **internet card**, **write the EEPROM**, make **raw calls on the
+  boot drive**, or read the **key and settings files** (checked case-insensitively), so a
+  prompt-injected Claude cannot send your key anywhere. Bypass mode still allows everything
+  else; use it only on a computer where that is fine.
+- On a shared server, `/lock` registers you as the computer's only user (OpenComputers
+  `addUser`): other players can then neither type on it nor break it. `/unlock` undoes it.
+- **Singleplayer**: the built-in server runs on your PC, so requests leave from your PC and the
+  drive's files sit in your world save. OpenComputers' filter blocks private and local
+  addresses, so the internet card cannot reach your PC or home network, and nothing in the
+  sandbox can touch real files.
 - The key never appears in logs or on screen (only its first and last characters in settings).
 - **Cost**: the top bar shows the chat's cost and the session total. The whole history is
   cached (prompt caching), so follow-up turns mostly pay the cheap cache-read rate. Prices per

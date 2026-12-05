@@ -262,6 +262,16 @@ local function cmd(line)
     local ls = kernel.logLines()
     agent.note(S, conv, "Last log lines (local, not sent to Claude):\n" .. table.concat(ls, "\n", math.max(1, #ls - 25), #ls))
   elseif name == "reboot" then S.shutdown(true)
+  elseif name == "lock" then
+    local who = S.lastPlayer
+    if not who then return S.flashMsg("Type something first so the computer knows who you are", gfx.c.red) end
+    local ok, err = computer.addUser(who)
+    kernel.log("I", "lock users=" .. #({ computer.users() }))
+    S.flashMsg(ok and ("Locked: only " .. who .. " (and server operators) can use this computer now")
+      or ("Could not lock: " .. tostring(err)), ok and gfx.c.green or gfx.c.red)
+  elseif name == "unlock" then
+    for _, u in ipairs({ computer.users() }) do computer.removeUser(u) end
+    S.flashMsg("Unlocked: anyone can use this computer", gfx.c.yellow)
   elseif name == "system" then
     S.settings.system_prompt = arg
     store.saveSettings(S.settings)
@@ -273,7 +283,7 @@ local function cmd(line)
 end
 
 local COMMANDS = { "/new", "/compact", "/model ", "/effort ", "/mode ", "/rename ", "/cost", "/clear-tasks", "/key",
-  "/flash", "/update", "/log", "/reboot", "/system ", "/help" }
+  "/flash", "/update", "/log", "/lock", "/unlock", "/reboot", "/system ", "/help" }
 
 local function submit()
   local text = S.ed:text()
@@ -483,6 +493,10 @@ end
 
 local function handle(sig)
   local ev = sig[1]
+  if ev == "key_down" or ev == "touch" or ev == "clipboard" then -- remember who is using it (for /lock)
+    local who = sig[ev == "touch" and 6 or (ev == "clipboard" and 4 or 5)]
+    if type(who) == "string" and who ~= "" then S.lastPlayer = who end
+  end
   if ev == "key_down" then keyDown(sig[3] or 0, sig[4] or 0)
   elseif ev == "key_up" then
     local m = MODKEYS[sig[4] or 0]
