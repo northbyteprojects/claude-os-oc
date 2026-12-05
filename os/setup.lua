@@ -44,11 +44,11 @@ local function page(title, body, field, footer)
     gfx.text(x + 1, y + 1, r, c.white, c.panel, w - 2)
     gfx.text(x + 1 + math.min(cx, w - 3), y + 1, " ", c.bg, c.white)
   end
-  gfx.text(x, H - 2, footer or "Enter: continue    Esc: cancel    Shift+Insert: paste", c.dim, c.bg)
+  gfx.text(x, H - 2, footer or "Enter: continue    Ctrl+C: cancel    Shift+Insert: paste", c.dim, c.bg)
   gfx.present()
 end
 
--- Text prompt. Returns the text, or nil on Esc.
+-- Text prompt. Returns the text, or nil on Ctrl+C (OpenComputers never sends Esc).
 function setup.ask(title, body, label, mask, initial)
   local ed = edit.new({ mask = mask })
   if initial then ed:set(initial) end
@@ -61,7 +61,7 @@ function setup.ask(title, body, label, mask, initial)
       if ev == "key_down" then
         local ch, code = sig[3] or 0, sig[4] or 0
         if MOD[code] then mods[MOD[code]] = true
-        elseif code == 1 then return nil
+        elseif code == 1 or ch == 3 then return nil
         elseif ed:key(ch, code, mods) == "submit" then return ed:text() end
       elseif ev == "key_up" then
         if MOD[sig[4] or 0] then mods[MOD[sig[4]]] = nil end
@@ -74,12 +74,12 @@ end
 
 function setup.yesno(title, body)
   while true do
-    page(title, body, nil, "Y: yes    N / Esc: no")
+    page(title, body, nil, "Y: yes    N / Ctrl+C: no")
     local sig = kernel.pull(1)
     if sig and sig[1] == "key_down" then
       local k = string.char((sig[3] or 0) % 256):lower()
       if k == "y" then return true end
-      if k == "n" or sig[4] == 1 then return false end
+      if k == "n" or sig[4] == 1 or sig[3] == 3 then return false end
     elseif sig and sig[1] == "touch" then
       -- a click anywhere counts as no; keyboard needed for yes
     end
@@ -239,9 +239,9 @@ local function swapAndWrite(S, code, label, what)
       "2. Put in the EEPROM that should become " .. what .. " (any EEPROM; its contents are replaced).",
       "",
       { "Waiting for the second EEPROM ...", c.yellow },
-    }, nil, "Esc: cancel")
+    }, nil, "Ctrl+C: cancel")
     local sig = kernel.pull(0.5)
-    if sig and sig[1] == "key_down" and sig[4] == 1 then return false end
+    if sig and sig[1] == "key_down" and (sig[4] == 1 or sig[3] == 3) then return false end
     for e in component.list("eeprom") do if e ~= ours then target = e end end
   end
   local size = component.invoke(target, "getSize")

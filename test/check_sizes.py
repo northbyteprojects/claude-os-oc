@@ -16,7 +16,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 OS = os.path.join(HERE, '..', 'os')
 # install order: modules first, init.lua and bios.lua last
-ORDER = ['json', 'tapefs', 'http', 'net', 'api', 'gfx', 'md', 'edit', 'store', 'tools', 'agent', 'ui', 'setup', 'app']
+ORDER = ['json', 'sha256', 'tapefs', 'http', 'net', 'api', 'gfx', 'md', 'edit', 'store', 'tools', 'agent', 'ui', 'setup', 'app']
 
 problems = []
 files = []

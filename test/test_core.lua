@@ -96,4 +96,25 @@ local wl = ui.wrap(long, 77)
 T.ok(#wl > 20, "long paragraph wrapped without slow patterns")
 print(string.format("wrap 2000 chars: %.1f ms", (host.time() - t0) * 1000))
 
+-------------------------------------------------------------------- sha256 (plain Lua) vs Java
+local sha256 = require("sha256")
+local function javaHex(s) return (host.sha256(s):gsub(".", function(c) return string.format("%02x", c:byte()) end)) end
+T.eq(sha256.hex(""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "sha256 of empty string")
+T.eq(sha256.hex("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "sha256 of abc")
+for _, n in ipairs({ 55, 56, 63, 64, 65, 119, 120, 1000 }) do
+  local s = string.rep("\255", n)
+  T.eq(sha256.hex(s), javaHex(s), "sha256 padding at " .. n .. " bytes")
+end
+local yields = 0
+local t1 = host.time()
+local all = {}
+for _, f in ipairs({ "app", "agent", "tools", "init", "md", "ui", "sha256" }) do
+  local d = host.read("os/" .. f .. ".lua")
+  all[#all + 1] = d
+  T.eq(sha256.hex(d, function() yields = yields + 1 end), javaHex(d), "sha256 of os/" .. f .. ".lua")
+end
+local bytes = #table.concat(all)
+print(string.format("sha256 %d KB: %.0f ms, %d yields", math.floor(bytes / 1024), (host.time() - t1) * 1000, yields))
+T.ok(yields >= math.floor(bytes / 16384) - 7, "sha256 yields every 16 KB")
+
 T.done("core")

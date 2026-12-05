@@ -101,6 +101,7 @@ function sim.type(text) -- key_down per character (ASCII)
   end
 end
 function sim.key(code, ch, mods)
+  if code == 1 then return end -- like OpenComputers: Esc closes the screen window and never reaches the computer
   for _, m in ipairs(mods or {}) do sim.push("key_down", sim.kbAddr, 0, m, "player") end
   sim.push("key_down", sim.kbAddr, ch or 0, code, "player")
   for _, m in ipairs(mods or {}) do sim.push("key_up", sim.kbAddr, 0, m, "player") end
@@ -356,13 +357,18 @@ local function datacard()
   function m.random(n) local t = {}; for i = 1, n do t[i] = string.char(math.random(0, 255)) end; return table.concat(t) end
   -- tier 3: real SHA-256 and ECDSA verification through the test runner's Java
   if sim.dataTier3 then
-    -- like OpenComputers' card when the network is short of energy: nil, "not enough energy"
+    -- As seen in game (1.12.71-GTNH): sha256 returns nothing for inputs over the card's 8 KB
+    -- soft limit. Claude OS must not rely on it for files.
     function m.sha256(s)
-      if (sim.dataNoEnergy or 0) > 0 then sim.dataNoEnergy = sim.dataNoEnergy - 1; return nil, "not enough energy" end
+      if #s > 8192 then return nil end
       return host.sha256(s)
     end
     function m.deserializeKey(data, kind) return { kind = kind, der = data } end
-    function m.ecdsa(data, key, sig) return host.ecdsaVerify(data, key.der, sig) end
+    -- like the card when the network is short of energy: nil, "not enough energy"
+    function m.ecdsa(data, key, sig)
+      if (sim.dataNoEnergy or 0) > 0 then sim.dataNoEnergy = sim.dataNoEnergy - 1; return nil, "not enough energy" end
+      return host.ecdsaVerify(data, key.der, sig)
+    end
   end
   return m
 end

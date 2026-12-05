@@ -362,7 +362,8 @@ offers to install them. The update source is the `update_url` setting.
 
 ## 6. Using it
 
-Type and press **Enter**. Shift+Enter (or Ctrl+J) makes a new line. Esc interrupts Claude.
+Type and press **Enter**. Shift+Enter (or Ctrl+J) makes a new line. Ctrl+C interrupts Claude. (Esc never reaches an
+OpenComputers computer: it closes the screen window, so Claude OS uses Ctrl+C to cancel.)
 
 | Keys | |
 | --- | --- |
@@ -371,7 +372,7 @@ Type and press **Enter**. Shift+Enter (or Ctrl+J) makes a new line. Esc interrup
 | Up / Down | move in the text, or recall earlier messages |
 | Ctrl+W, Ctrl+U, Ctrl+K | delete word / to line start / to line end |
 | PgUp / PgDn, mouse wheel | scroll; Ctrl+Home / Ctrl+End jump to top / bottom |
-| Esc, Ctrl+C | interrupt |
+| Ctrl+C | interrupt Claude; cancel a prompt; close settings (also F2) |
 | Shift+Tab | cycle permission mode |
 | Ctrl+N | new chat; Ctrl+Up/Down switch chats |
 | F1 help, F2 settings, F3 sidebar, F4 task panel | |
@@ -493,7 +494,7 @@ conversations themselves are never logged.
 | 401 | Wrong or revoked key: `/key`. |
 | 429 / 529 | Rate limited / overloaded: retried automatically with backoff. |
 | "http requests are unavailable" | `enableHttp` is false on the server. |
-| Nothing happens after sending | Check the status line; long thinking can take a while. Esc interrupts. |
+| Nothing happens after sending | Check the status line; long thinking can take a while. Ctrl+C interrupts. |
 | "too long without yielding" in a run_lua result | The machine stops code that runs ~5 s without calling a component or `sleep()`. |
 | Screen is 80x25 or smaller | Tier 2 GPU or screen; tier 3 for both gives 160x50. |
 | Boot error screen | Read the message; R reboots, O boots another `/init.lua` (e.g. OpenOS floppy) to repair. |

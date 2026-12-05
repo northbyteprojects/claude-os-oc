@@ -11,7 +11,7 @@ local function rmrf(p)
 end
 rmrf(ROOT)
 -- install like claude-install.lua does
-local MODS = { "app", "agent", "api", "edit", "gfx", "http", "json", "md", "net", "setup", "store", "tapefs", "tools", "ui", "bios", "worker" }
+local MODS = { "app", "agent", "api", "edit", "gfx", "http", "json", "md", "net", "setup", "sha256", "store", "tapefs", "tools", "ui", "bios", "worker" }
 host.write(ROOT .. "/hdd/init.lua", host.read("os/init.lua"))
 for _, m in ipairs(MODS) do host.write(ROOT .. "/hdd/claude/" .. m .. ".lua", host.read("os/" .. m .. ".lua")) end
 local BIOS = host.read("os/bios.lua")
@@ -280,7 +280,7 @@ sim.driver = function(s)
   if sim.sees("Claude OS stopped") or sim.sees("BIOS - boot error") then return end
   if sim.sees("The API key is encrypted") and not st.unlock then st.unlock = true; sim.paste("pw"); sim.type("\r"); return end
   if sim.sees("How can I help?") and not st.sent then st.sent = true; sim.type("again\r"); return end
-  if sim.sees("Second answer.") and not sim.sees("Esc to interrupt") and not st.open then
+  if sim.sees("Second answer.") and not sim.sees("Ctrl+C to interrupt") and not st.open then
     st.open = true
     local x, y = sim.find("Please read the") -- the first chat's row in the sidebar (titles are clipped)
     sim.push("touch", sim.screenAddr, x, y, 0, "player")
@@ -401,7 +401,7 @@ do
     if sim.sees("The API key is encrypted") and not st.unlock then st.unlock = true; sim.paste("pw"); sim.type("\r"); return end
     if sim.sees("How can I help?") and sim.sees("1 worker") and not st.sent then st.sent = true; sim.type("check the worker machines\r"); return end
     if sim.sees("Permission") and not st.allowed then st.allowed = true; sim.type("y"); return end
-    if sim.sees("Worker machines read.") and not sim.sees("Esc to interrupt") and not st.run1 then st.run1 = true; sim.type("/run prog.lua\r"); return end
+    if sim.sees("Worker machines read.") and not sim.sees("Ctrl+C to interrupt") and not st.run1 then st.run1 = true; sim.type("/run prog.lua\r"); return end
     if st.run1 and sim.sees("HELLO PROG") and not st.q then st.q = true; sim.type("q"); return end
     if st.q and sim.sees("Program ended") and not st.run2 then st.run2 = true; sim.type("/run /home/loop.lua\r"); return end
     if st.run2 and sim.sees("LOOPING") and not st.stop then st.stop = true; sim.key(46, 3, { 29, 56 }); return end
@@ -544,7 +544,7 @@ do
     if sim.sees("Claude OS stopped") or sim.sees("BIOS - boot error") then return end
     if sim.sees("How can I help?") and not st.u1 then
       st.u1 = true
-      sim.dataNoEnergy = 3 -- the card is short of energy at first: /update must wait, not crash
+      sim.dataNoEnergy = 3 -- the card is short of energy at first: /update must wait for it
       sim.type("/update\r"); return
     end
     if st.u1 and sim.sees("signature verified with the Tier 3") and not st.u2 then
@@ -565,6 +565,6 @@ do
   T.eq(r4, "reboot", "fourth boot ends with /reboot")
   T.ok(st.ok1, "a correctly signed release is accepted and found up to date (signature and SHA-256 checked)")
   T.ok(st.forged, "a release with a forged signature is refused")
-  T.ok(st.noenergy, "when the Data Card never gets the energy for SHA-256, /update stops with the reason and installs nothing")
+  T.ok(st.noenergy, "when the Data Card never gets the energy to check the signature, /update stops with the reason and installs nothing")
 end
 T.done("sim")

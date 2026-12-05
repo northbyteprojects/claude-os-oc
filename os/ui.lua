@@ -352,7 +352,7 @@ local function inputbox(S, R)
     gfx.text(x0, y, (top + n - 1 == 1) and "›" or " ", c.accent, c.bg)
     if r then gfx.text(x0 + 2, y, r, c.white, c.bg, w - 3) end
   end
-  if S.ed:empty() then gfx.text(x0 + 2, R.iy + 1, S.busy and "Claude is working… (Esc to interrupt)" or "Message Claude", c.dim, c.bg) end
+  if S.ed:empty() then gfx.text(x0 + 2, R.iy + 1, S.busy and "Claude is working… (Ctrl+C to interrupt)" or "Message Claude", c.dim, c.bg) end
   -- cursor
   if not S.overlay and not S.ask then
     local cy = R.iy + 1 + (crow - top)
@@ -371,7 +371,7 @@ local function inputbox(S, R)
   if S.busy then
     local t = computer.uptime() - (S.t0 or computer.uptime())
     local spin = SPIN[math.floor(computer.uptime() * 8) % #SPIN + 1]
-    left = string.format(" %s %s  %ds  ·  Esc to interrupt", spin, S.status or "working", math.floor(t))
+    left = string.format(" %s %s  %ds  ·  Ctrl+C to interrupt", spin, S.status or "working", math.floor(t))
     gfx.text(1 + (R.sw > 0 and R.sw or 0), H, left, c.accent, c.side)
   else
     left = " Enter send · Shift+Enter newline · Shift+Ins paste · Shift+Tab mode · PgUp/PgDn scroll · F1 help"
@@ -434,7 +434,7 @@ local function askbox(S, R)
   local bx = x + 2
   bx = bx + button(bx, y + h - 2, "Y  Yes", c.green, function() a.answer = "yes" end)
   bx = bx + button(bx, y + h - 2, "A  Yes, always for " .. a.name .. " in this chat", c.green, function() a.answer = "always" end)
-  button(bx, y + h - 2, "N  No (Esc)", c.red, function() a.answer = "no" end)
+  button(bx, y + h - 2, "N  No", c.red, function() a.answer = "no" end)
 end
 
 local HELP = {
@@ -443,7 +443,7 @@ local HELP = {
   "  Shift+Insert       paste (or middle click; the server allows 64 KB, 1024 lines)",
   "  Up / Down          move, or recall earlier messages        Ctrl+W / Ctrl+U / Ctrl+K  delete word / to start / to end",
   "  PgUp / PgDn, wheel scroll the chat     Ctrl+Home / Ctrl+End  top / bottom",
-  "  Esc / Ctrl+C       interrupt Claude    Shift+Tab   cycle permission mode",
+  "  Ctrl+C             interrupt Claude    Shift+Tab   cycle permission mode",
   "  Ctrl+N new chat    Ctrl+Up/Down switch chat    F2 settings    F3 sidebar    F4 task panel",
   "  Click a tool line or thinking line to expand it. Right-click a chat in the sidebar to delete it.",
   "",
@@ -465,7 +465,7 @@ local function helpbox(S)
   local W, H = gfx.W, gfx.H
   local w, h = math.min(W - 8, 120), #HELP + 4
   local x, y = math.floor((W - w) / 2) + 1, math.floor((H - h) / 2) + 1
-  box(x, y, w, h, "Help  (Esc to close)")
+  box(x, y, w, h, "Help  (any key closes)")
   for i, l in ipairs(HELP) do
     gfx.text(x + 2, y + 1 + i, l, (l:sub(1, 1) ~= " " and l ~= "") and c.accent or c.text, c.panel, w - 4)
   end
@@ -492,7 +492,7 @@ local function settingsbox(S)
   local w, h = math.min(W - 8, 110), #rows + 6
   local x, y = math.floor((W - w) / 2) + 1, math.floor((H - h) / 2) + 1
   local st = S.setui
-  box(x, y, w, h, "Settings  (Up/Down choose, Enter/Space change, Esc close)")
+  box(x, y, w, h, "Settings  (Up/Down choose, Enter/Space change, F2 or Ctrl+C close)")
   for i, r in ipairs(rows) do
     local yy = y + 1 + i
     local sel = i == st.sel

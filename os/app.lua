@@ -74,14 +74,14 @@ function S.open(what)
 end
 
 function S.newChat()
-  if S.busy then return S.flashMsg("Claude is still working (Esc to interrupt)") end
+  if S.busy then return S.flashMsg("Claude is still working (Ctrl+C to interrupt)") end
   S.conv = store.newConv(S.settings, agent.systemPrompt(S))
   S.scroll, S.ctx, S.live = 0, nil, nil
   S.dirty = true
 end
 
 function S.openChat(id)
-  if S.busy then return S.flashMsg("Claude is still working (Esc to interrupt)") end
+  if S.busy then return S.flashMsg("Claude is still working (Ctrl+C to interrupt)") end
   if S.conv and S.conv.id == id then return end
   S.conv = nil -- (no collectgarbage: not in the sandbox)
   local conv, err = store.load(id)
@@ -211,12 +211,17 @@ function S.settingsActivate(r)
   S.dirty = true
 end
 
+-- OpenComputers never passes Esc to the computer (its screen window closes instead), so
+-- Ctrl+C (character 3) cancels everywhere. Esc (code 1) is still accepted in case a
+-- version does send it.
+local function isCancel(ch, code) return code == 1 or ch == 3 end
+
 local function settingsKey(ch, code)
   local st = S.setui
   local rows = S.settingsRows()
   local r = rows[st.sel]
   if st.edit then
-    if code == 1 then st.edit = nil; return end
+    if isCancel(ch, code) then st.edit = nil; return end
     local res = st.edit:key(ch, code, S.mods)
     if res == "submit" then
       local v = st.edit:text()
@@ -235,7 +240,7 @@ local function settingsKey(ch, code)
     end
     return
   end
-  if code == 1 then S.overlay = nil
+  if isCancel(ch, code) or code == 60 then S.overlay = nil -- Ctrl+C or F2 closes
   elseif code == 200 then st.sel = (st.sel - 2) % #rows + 1
   elseif code == 208 then st.sel = st.sel % #rows + 1
   elseif code == 28 or ch == 32 then S.settingsActivate(r) end
@@ -333,7 +338,7 @@ local function submit()
   if trimmed:sub(1, 1) == "/" and not trimmed:find("\n", 1, true) then return cmd(trimmed) end
   if S.busy then
     S.ed:set(text)
-    return S.flashMsg("Claude is still working (Esc to interrupt)")
+    return S.flashMsg("Claude is still working (Ctrl+C to interrupt)")
   end
   if not S.key then return setup.keyScreen(S) end
   agent.send(S, text)
@@ -341,7 +346,7 @@ end
 
 -------------------------------------------------------------------- drops
 local OSFILES = { ["init.lua"] = "/init.lua", ["bios.lua"] = "/claude/bios.lua" }
-for _, m in ipairs({ "app", "agent", "api", "edit", "gfx", "http", "json", "md", "net", "setup", "store", "tapefs", "tools", "ui", "worker" }) do
+for _, m in ipairs({ "app", "agent", "api", "edit", "gfx", "http", "json", "md", "net", "setup", "sha256", "store", "tapefs", "tools", "ui", "worker" }) do
   OSFILES[m .. ".lua"] = "/claude/" .. m .. ".lua"
 end
 
@@ -513,7 +518,7 @@ end
 -- "event"), event.pull([timeout], [name]) and os.sleep(seconds). No shell, term or io.
 local INTERRUPT = {}
 function S.runProgram(path)
-  if S.busy then return S.flashMsg("Claude is still working (Esc to interrupt)") end
+  if S.busy then return S.flashMsg("Claude is still working (Ctrl+C to interrupt)") end
   if not path or path == "" then return S.flashMsg("Usage: /run <path to a .lua file>", gfx.c.red) end
   if path:sub(1, 1) ~= "/" then path = "/home/" .. path end
   path = fs.canonical(path)
@@ -630,7 +635,6 @@ end
 -- (tools/Sign.java); with a Tier 3 Data Card, /update refuses anything not signed by it.
 local UPDATE_PUBKEY = "3059301306072a8648ce3d020106082a8648ce3d0301070342000456ee202db0256db8dbfc5592b21111c9d2ae5605b84f73cdd148c26d07da6526b8cf857fbc37ffc769fcf004fe0e4875b7344e114777f62a1160ac39c32d89dc"
 local function unhex(h) return (h:gsub("%x%x", function(x) return string.char(tonumber(x, 16)) end)) end
-local function tohex(s) return (s:gsub(".", function(c) return string.format("%02x", c:byte()) end)) end
 
 -- "verified", or nil + reason. Needs a Tier 3 Data Card (ecdsa); "nocard" without one.
 function S.verifyManifest(man, sigHex)
@@ -648,8 +652,8 @@ function S.verifyManifest(man, sigHex)
 end
 
 -- Calls a Data Card method. The card takes its energy from the network's stored energy
--- (SHA-256: 6 + 0.1 per byte by default, so 4 kEU for a 40 KB file) and answers
--- nil, "not enough energy" when short: then wait for the network to refill, up to ~60 s.
+-- (ECDSA: 10 + 0.1 per byte by default) and answers nil, "not enough energy" when short:
+-- then wait for the network to refill, up to ~60 s.
 -- Returns the result, or nil + reason.
 function S.cardCall(card, method, need, ...)
   local err
@@ -669,15 +673,10 @@ function S.cardCall(card, method, need, ...)
   return nil, string.format("%s (waited a minute; the network has %.0f of %.0f stored)", err, computer.energy(), computer.maxEnergy())
 end
 
--- SHA-256 as hex, or nil + reason ("nocard" without a Data Card).
+-- SHA-256 as hex, in plain Lua (sha256.lua): any computer can check downloads, no energy.
+-- Not the Data Card's sha256: in game it returns nothing for inputs over its 8 KB soft limit.
 function S.sha256hex(data)
-  local a = component.list("data")()
-  local card = a and component.proxy(a)
-  if not (card and card.sha256) then return nil, "nocard" end
-  if #data > 1000000 then return nil, "file too large for the Data Card" end
-  local d, err = S.cardCall(card, "sha256", 6 + #data * 0.1, data)
-  if type(d) ~= "string" then return nil, err or "no answer" end
-  return tohex(d)
+  return require("sha256").hex(data, function() S.wait(0) end)
 end
 -- Downloads manifest.txt and every file it lists from settings.update_url, checks sizes and
 -- syntax, then swaps them in and reboots. Nothing changes unless every file checks out.
@@ -717,10 +716,8 @@ function S.update()
       if c2 ~= 200 or not data then return fail(f.name .. ": " .. tostring(c2 or e2)) end
       if #data ~= f.size then return fail(f.name .. ": size " .. #data .. " ~= " .. f.size) end
       if f.sha then
-        local h, herr = S.sha256hex(data)
-        if h and h ~= f.sha then return fail(f.name .. ": SHA-256 does not match the manifest (nothing was installed)") end
-        -- A signed manifest only covers the files through their hashes: no hash, no install.
-        if not h and herr ~= "nocard" then return fail(f.name .. ": " .. tostring(herr) .. " (nothing was installed)") end
+        S.status = string.format("checking %s (%d/%d)", f.name, i, #files)
+        if S.sha256hex(data) ~= f.sha then return fail(f.name .. ": SHA-256 does not match the manifest (nothing was installed)") end
       end
       if f.name:sub(-4) == ".lua" and not load(data, "=" .. f.name) then return fail(f.name .. ": syntax error") end
       if fs.read(dest) ~= data then
@@ -762,23 +759,23 @@ local function keyDown(ch, code)
   if S.overlay == "confirm" or S.overlay == "drop" then
     local k = string.char(ch % 256):lower()
     if S.overlay == "drop" then
-      if k == "y" then S.installDrop(true) elseif k == "n" or code == 1 then S.installDrop(false) end
+      if k == "y" then S.installDrop(true) elseif k == "n" or isCancel(ch, code) then S.installDrop(false) end
       return
     end
     local cf = S.overlayData
     if k == "y" or code == 28 then S.overlay = nil; cf.fn()
-    elseif k == "n" or code == 1 then S.overlay = nil; if cf.nofn then cf.nofn() end end
+    elseif k == "n" or isCancel(ch, code) then S.overlay = nil; if cf.nofn then cf.nofn() end end
     return
   end
   if S.ask then
     local k = string.char(ch % 256):lower()
     if k == "y" or code == 28 then S.ask.answer = "yes"
     elseif k == "a" then S.ask.answer = "always"
-    elseif k == "n" or code == 1 then S.ask.answer = "no" end
+    elseif k == "n" or isCancel(ch, code) then S.ask.answer = "no" end
     return
   end
   local R = S.R or { ch = 20 }
-  if code == 1 or (mods.ctrl and ch == 3) then -- Esc / Ctrl+C
+  if isCancel(ch, code) then -- Ctrl+C
     if S.busy then S.cancel = true; S.status = "interrupting"
     elseif mods.ctrl then S.ed:clear() end
     return

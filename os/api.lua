@@ -109,7 +109,7 @@ end
 
 -- Runs one streamed request. Call from a task coroutine.
 -- cb.wait()        yields to the app's scheduler (called while waiting for data)
--- cb.cancelled()   true when the user pressed Esc
+-- cb.cancelled()   true when the user pressed Ctrl+C
 -- cb.event(kind, idx, block) kind = "start" | "delta" | "stop" | "message" | "usage"
 -- Returns r:
 --   r.ok, r.content (finalized blocks), r.raw (streamed blocks, with _bad), r.stop_reason,
