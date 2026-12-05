@@ -11,7 +11,7 @@ local function rmrf(p)
 end
 rmrf(ROOT)
 -- install like claude-install.lua does
-local MODS = { "app", "agent", "api", "edit", "gfx", "http", "json", "md", "setup", "store", "tools", "ui", "bios" }
+local MODS = { "app", "agent", "api", "edit", "gfx", "http", "json", "md", "net", "setup", "store", "tools", "ui", "bios", "worker" }
 host.write(ROOT .. "/hdd/init.lua", host.read("os/init.lua"))
 for _, m in ipairs(MODS) do host.write(ROOT .. "/hdd/claude/" .. m .. ".lua", host.read("os/" .. m .. ".lua")) end
 local BIOS = host.read("os/bios.lua")
@@ -297,5 +297,115 @@ if gistPosts[1] then
 end
 T.ok(st.unlock, "passphrase asked")
 T.ok(st.open and st.done, "old chat reopened from the sidebar")
+
+
+-------------------------------------------------------------------- boot 3: workers + auto-compact
+-- Main computer with a network card; one worker running the real worker.lua firmware with
+-- two machines and an internet card. History budget 2 KB, so auto-compact runs mid-turn.
+do
+  local setPath = ROOT .. "/hdd/claude/data/settings.json"
+  local st3 = json.decode(host.read(setPath))
+  T.ok(type(st3.worker_token) == "string" and #st3.worker_token == 24, "worker token generated")
+  st3.history_kb, st3.auto_compact, st3.log_upload = 2, true, "off"
+  host.write(setPath, json.encode(st3))
+  posts = {}
+  sim.setup({ root = ROOT, eeprom = savedEeprom, modem = true, machines = {} })
+  sim.eepromData = sim.hddAddr
+  local fw = host.read("os/worker.lua")
+  local at = fw:find("@TOKEN@", 1, true)
+  fw = fw:sub(1, at - 1) .. st3.worker_token .. fw:sub(at + 7)
+  T.ok(#fw <= 4096, "worker firmware with token fits the EEPROM (" .. #fw .. " bytes)")
+  local ebf = { type = "gt_machine", methods = {
+    getSensorInformation = function() return { "Progress: 5 / 10 s", "Stored Energy: 777 EU" } end,
+    isMachineActive = function() return false end } }
+  local inet = { type = "internet", methods = { request = function() error("worker internet must not be used") end } }
+  local w = sim.addWorker({ code = fw, label = "Worker 1", comps = { ebf, { type = "gt_machine", methods = {
+    getSensorInformation = function() return { "Idle" } end } }, inet } })
+  T.ok(not w.dead, "worker firmware started: " .. tostring(w.dead))
+  local wid = w.modem:sub(1, 8)
+
+  local summaries = 0
+  local function toolUse(id, name, input)
+    return {
+      ev({ type = "content_block_start", index = 0, content_block = O({ type = "tool_use", id = id, name = name, input = O({}) }) }),
+      ev({ type = "content_block_delta", index = 0, delta = O({ type = "input_json_delta", partial_json = json.encode(input) }) }),
+      ev({ type = "content_block_stop", index = 0 }),
+    }
+  end
+  local function msg(blocks, stop)
+    local out = { ev({ type = "message_start", message = O({ id = "msg_w", model = "claude-opus-5-5", usage = O({ input_tokens = 10, output_tokens = 1 }) }) }) }
+    for _, b in ipairs(blocks) do for _, e in ipairs(b) do out[#out + 1] = e end end
+    out[#out + 1] = ev({ type = "message_delta", delta = O({ stop_reason = stop }), usage = O({ output_tokens = 30 }) })
+    out[#out + 1] = ev({ type = "message_stop" })
+    return { code = 200, chunks = chunked(table.concat(out), 500) }
+  end
+  local function reindex(blocks)
+    for i, b in ipairs(blocks) do
+      for _, e in ipairs(b) do end
+    end
+    return blocks
+  end
+  script = {
+    function() -- list everything, read a worker machine, try the worker's internet card
+      local b1 = toolUse("toolu_L", "list_components", {})
+      local b2 = toolUse("toolu_R", "call_component", { address = wid .. "/" .. ebf.addr:sub(1, 8), method = "getSensorInformation" })
+      local b3 = toolUse("toolu_I", "call_component", { address = wid .. "/" .. inet.addr:sub(1, 8), method = "request", args = { "https://example.com" } })
+      local all = {}
+      for i, b in ipairs({ b1, b2, b3 }) do
+        for _, e in ipairs(b) do all[#all + 1] = (e:gsub('"index":0', '"index":' .. (i - 1))) end
+      end
+      return msg({ all }, "tool_use")
+    end,
+    function() -- a Lua loop over the worker (needs permission)
+      return msg({ toolUse("toolu_Lua", "run_lua", { code = 'local out = {}\nfor _, c in ipairs(remote.list("' .. wid .. '")) do\n  if c.type == "gt_machine" then out[#out+1] = remote.invoke(c.address, "getSensorInformation")[1] end\nend\nreturn table.concat(out, ";")' }) }, "tool_use")
+    end,
+    function() return { code = 200, chunks = streamText("Worker machines read.", "msg_w3") } end,
+  }
+  sim.http = function(url, body, headers, method)
+    if not url:find("/v1/messages", 1, true) then return { code = 404, chunks = {} } end
+    posts[#posts + 1] = { body = body, headers = headers }
+    if body:find("Write a summary of our conversation so far", 1, true) then
+      summaries = summaries + 1
+      return { code = 200, chunks = streamText("SUMMARY-" .. summaries .. ": worker " .. wid .. " has two GT machines; EBF stores 777 EU.", "msg_sum") }
+    end
+    local f = table.remove(script, 1)
+    if not f then return { code = 500, chunks = {} } end
+    return f()
+  end
+  st = {}
+  sim.driver = function()
+    if sim.sees("Claude OS stopped") or sim.sees("BIOS - boot error") then return end
+    if sim.sees("The API key is encrypted") and not st.unlock then st.unlock = true; sim.paste("pw"); sim.type("\r"); return end
+    if sim.sees("How can I help?") and sim.sees("1 worker") and not st.sent then st.sent = true; sim.type("check the worker machines\r"); return end
+    if sim.sees("Permission") and not st.allowed then st.allowed = true; sim.type("y"); return end
+    if sim.sees("Worker machines read.") and not sim.sees("Esc to interrupt") and not st.done then st.done = true; sim.type("/reboot\r"); return end
+  end
+  local r3 = sim.boot()
+  local screen3 = sim.screenText()
+  T.eq(r3, "reboot", "third boot ends with /reboot")
+  if r3 ~= "reboot" then print(screen3) end
+  T.ok(st.sent, "worker found at boot (top bar shows 1 worker)")
+  local all = {}
+  for _, pp in ipairs(posts) do all[#all + 1] = pp.body end
+  all = table.concat(all, "\n")
+  T.ok(all:find(wid .. "/", 1, true) ~= nil, "list_components shows worker components")
+  T.ok(all:find("777 EU", 1, true) ~= nil, "worker machine read through the network")
+  T.ok(all:find("a worker's internet is not available", 1, true) ~= nil, "worker internet card refused")
+  T.ok(all:find("Progress: 5 / 10 s;Idle", 1, true) ~= nil or all:find("Idle;Progress: 5 / 10 s", 1, true) ~= nil, "run_lua remote.list/invoke loop works")
+  T.ok(summaries >= 1, "auto-compact ran (" .. summaries .. " summaries)")
+  local after
+  for _, pp in ipairs(posts) do
+    local b = json.decode(pp.body)
+    local first = b.messages[1] and b.messages[1].content and b.messages[1].content[1]
+    if first and type(first.text) == "string" and first.text:find("Summary of our earlier conversation", 1, true) then after = b end
+  end
+  T.ok(after ~= nil, "a later request starts from the summary")
+  T.ok(after and after.messages[1].content[1].text:find("continue it", 1, true) ~= nil, "mid-turn summary asks to continue")
+  local arch = false
+  for _, n in ipairs(host.list(ROOT .. "/hdd/claude/data/chats")) do if n:match("%.archive$") then arch = true end end
+  T.ok(arch, "compacted turns archived")
+  T.eq(w.dead, nil, "worker still running")
+  print(string.format("workers: %d requests served, %d network messages", w.requests or 0, sim.netSent or 0))
+end
 
 T.done("sim")

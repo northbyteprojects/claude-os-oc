@@ -14,11 +14,11 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 OS = os.path.join(HERE, '..', 'os')
 # install order: modules first, init.lua and bios.lua last
-ORDER = ['json', 'http', 'api', 'gfx', 'md', 'edit', 'store', 'tools', 'agent', 'ui', 'setup', 'app']
+ORDER = ['json', 'http', 'net', 'api', 'gfx', 'md', 'edit', 'store', 'tools', 'agent', 'ui', 'setup', 'app']
 
 problems = []
 files = []
-for name in [m + '.lua' for m in ORDER] + ['init.lua', 'bios.lua', 'claude-install.lua']:
+for name in [m + '.lua' for m in ORDER] + ['init.lua', 'bios.lua', 'worker.lua', 'claude-install.lua']:
     path = os.path.join(OS, name)
     data = open(path, 'rb').read()
     lines = data.count(b'\n') + 1
@@ -35,8 +35,12 @@ if extra:
 bios = [f for f in files if f[0] == 'bios.lua'][0]
 if bios[1] > 4096:
     problems.append(f'bios.lua: {bios[1]} bytes > 4096 (EEPROM)')
-if len(files) + 1 > 16:
-    problems.append(f'{len(files) + 1} files: more than 16 per drop')
+worker = [f for f in files if f[0] == 'worker.lua'][0]
+if worker[1] - 7 + 24 > 4096:
+    problems.append(f'worker.lua: {worker[1]} bytes, too big for the EEPROM with a token')
+drops = (len(files) + 1 + 15) // 16  # + manifest.txt; at most 16 files per drop
+if drops > 2:
+    problems.append(f'{len(files) + 1} files: more than two drops of 16')
 
 with open(os.path.join(OS, 'manifest.txt'), 'w', newline='\n') as f:
     for name, size, _ in files:
@@ -49,4 +53,4 @@ print(f'{"total":22} {total:7} B; bios.lua {bios[1]}/4096 B')
 if problems:
     print('PROBLEMS:\n  ' + '\n  '.join(problems))
     sys.exit(1)
-print('ok: all limits met; os/manifest.txt written')
+print(f'ok: all limits met; os/manifest.txt written ({len(files) + 1} files = {drops} drop(s) of up to 16)')

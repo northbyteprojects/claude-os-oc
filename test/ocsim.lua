@@ -357,6 +357,100 @@ local function datacard()
   return m
 end
 
+-------------------------------------------------------------------- network
+-- Network cards: messages limited like OpenComputers (port + at most 8 parts, 8192 bytes).
+-- Workers are separate small machines (own components, own signal queue) running their
+-- EEPROM code as a coroutine; a message to one wakes it until it waits again.
+local function checkPacket(...)
+  local parts = table.pack(...)
+  if parts.n > 8 then error("packet has too many parts", 3) end
+  local size = 0
+  for i = 1, parts.n do
+    local v = parts[i]
+    size = size + (type(v) == "string" and #v or 8) + 2
+  end
+  if size > 8192 then error("packet too big (" .. size .. " bytes)", 3) end
+end
+
+local function deliver(toAddr, fromAddr, port, ...)
+  if toAddr == sim.modemAddr then
+    if sim.hubOpen and sim.hubOpen[port] then sim.push("modem_message", sim.modemAddr, fromAddr, port, 0, ...) end
+    return
+  end
+  for _, w in ipairs(sim.workers or {}) do
+    if w.modem == toAddr or toAddr == nil then w.receive(fromAddr, port, ...) end
+  end
+end
+
+local function modemComp(selfAddr, opened)
+  local m = {}
+  function m.open(port) opened[port] = true; return true end
+  function m.close(port) opened[port] = nil; return true end
+  function m.isOpen(port) return opened[port] == true end
+  function m.isWireless() return false end
+  function m.maxPacketSize() return 8192 end
+  function m.send(to, port, ...) checkPacket(...); sim.netSent = (sim.netSent or 0) + 1; deliver(to, selfAddr, port, ...); return true end
+  function m.broadcast(port, ...) checkPacket(...); sim.netSent = (sim.netSent or 0) + 1
+    if selfAddr == sim.modemAddr then deliver(nil, selfAddr, port, ...) else deliver(sim.modemAddr, selfAddr, port, ...) end
+    return true
+  end
+  return m
+end
+
+-- opts: code (EEPROM source), label, comps = { {type=, methods={...}}, ... }
+function sim.addWorker(opts)
+  local w = { queue = {}, comps = {}, opened = {} }
+  local n = 0
+  local function wadd(t, methods)
+    n = n + 1
+    local a = string.format("%08x-1111-4000-8000-%012x", 0x77000000 + #(sim.workers or {}) * 256 + n, n)
+    w.comps[a] = { type = t, m = methods }
+    return a
+  end
+  w.modem = wadd("modem", modemComp(nil, w.opened))
+  w.comps[w.modem].m = modemComp(w.modem, w.opened)
+  wadd("eeprom", { getLabel = function() return opts.label end, getData = function() return "" end,
+    set = function() error("must not be written") end, setData = function() error("must not be written") end })
+  for _, c in ipairs(opts.comps or {}) do c.addr = wadd(c.type, c.methods) end
+  local wc = {}
+  function wc.list(filter)
+    local t = {}
+    for a, c in pairs(w.comps) do if not filter or c.type:find(filter, 1, true) then t[a] = c.type end end
+    local key
+    return setmetatable(t, { __call = function() key = next(t, key); if key then return key, t[key] end end })
+  end
+  function wc.type(a) return w.comps[a] and w.comps[a].type end
+  function wc.invoke(a, m, ...)
+    local c = w.comps[a]
+    if not c then error("no such component", 2) end
+    if not c.m[m] then error("no such method", 2) end
+    return c.m[m](...)
+  end
+  function wc.methods(a) local t = {}; for k in pairs(w.comps[a].m) do t[k] = false end; return t end
+  function wc.doc(a, m) return "function() -- " .. m end
+  local wcomp = { freeMemory = function() return 900000 end, uptime = function() return sim.clock end,
+    pullSignal = function() return coroutine.yield() end }
+  local env = { component = wc, computer = wcomp, string = string, table = table, math = math, pairs = pairs,
+    ipairs = ipairs, type = type, tostring = tostring, tonumber = tonumber, pcall = pcall, error = error,
+    select = select, next = next, setmetatable = setmetatable,
+    load = function(src, name, mode, e) return load(src, name, mode, e) end }
+  local f = assert(load(opts.code, "=worker", "t", env))
+  w.co = coroutine.create(f)
+  local function run(...)
+    local ok, err = coroutine.resume(w.co, ...)
+    if not ok then w.dead = tostring(err) end
+  end
+  run()
+  function w.receive(from, port, ...)
+    if w.dead or not w.opened[port] then return end
+    w.requests = (w.requests or 0) + 1
+    run("modem_message", w.modem, from, port, 0, ...)
+  end
+  sim.workers = sim.workers or {}
+  sim.workers[#sim.workers + 1] = w
+  return w
+end
+
 -------------------------------------------------------------------- machine setup
 -- opts: root (host folder for drives), eeprom (code), bootFiles (map path->content)
 function sim.setup(opts)
@@ -389,6 +483,12 @@ function sim.setup(opts)
   local im, id = internet()
   sim.netAddr = add("internet", im, id)
   if opts.data ~= false then sim.dataAddr = add("data", datacard()) end
+  sim.workers, sim.hubOpen, sim.modemAddr = {}, nil, nil
+  if opts.modem then
+    sim.hubOpen = {}
+    sim.modemAddr = add("modem", {})
+    sim.comps[sim.modemAddr].m = modemComp(sim.modemAddr, sim.hubOpen)
+  end
   for _, mach in ipairs(opts.machines or {}) do add(mach.type, mach.methods) end
   if opts.chatbox then
     sim.chat = {}

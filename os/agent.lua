@@ -77,8 +77,17 @@ local function isUserText(m)
 end
 
 -- Keeps the history under the budget (called before a new user turn).
+-- History budget in bytes: the setting, or (0 = auto) a quarter of the RAM. A request needs
+-- the history twice at its peak (the messages plus the request text built from them), plus
+-- what the screen shows, so a quarter leaves room. 2 MB -> 512 KB, 4 MB -> 1 MB.
+function agent.budget(S)
+  local kb = tonumber(S.settings.history_kb) or 0
+  if kb <= 0 then kb = math.max(64, math.floor(computer.totalMemory() * 0.25 / 1024)) end
+  return kb * 1024
+end
+
 function agent.trim(S, conv)
-  local budget = (S.settings.history_kb or 96) * 1024
+  local budget = agent.budget(S)
   if conv.bytes <= budget then return end
   local n, keep, size = #conv.msgs, nil, 0
   local sizes = {}
@@ -94,6 +103,7 @@ function agent.trim(S, conv)
   end
   if not keep then return end
   local removed = keep - 1
+  store.archive(conv, conv.msgs, 1, removed)
   local msgs = {}
   for i = keep, n do msgs[#msgs + 1] = conv.msgs[i] end
   conv.msgs = msgs
@@ -238,6 +248,9 @@ function agent.loop(S, conv)
   local stripped, steps, attempts = false, 0, 0
   while steps < 60 do
     local st = S.settings
+    if st.auto_compact ~= false and conv.bytes > agent.budget(S) and #conv.msgs > 2 then
+      agent.compactNow(S, conv, true) -- the history outgrew the budget during this turn
+    end
     local model = st.model
     local body, beta = api.body({ model = model, max_tokens = st.max_tokens, effort = st.effort,
       show_thinking = st.show_thinking, fallbacks = st.fallbacks,
@@ -358,50 +371,75 @@ function agent.send(S, text)
     local first = text:sub(1, (text:find("\n", 1, true) or #text + 1) - 1)
     conv.title = #first > 48 and (first:sub(1, 47) .. "…") or first
   end
-  agent.trim(S, conv)
-  store.addMsg(conv, "user", O({ role = "user", content = A({ O({ type = "text", text = text }) }) }),
-    { { k = "user", text = text } })
-  if S.pendingSystem then
-    store.addMsg(conv, "system", O({ role = "system", content = S.pendingSystem }), {})
-    S.pendingSystem = nil
-  end
   S.scroll = 0
-  S.spawn(function() agent.loop(S, conv) end)
+  S.busy, S.cancel, S.t0 = true, false, computer.uptime()
+  S.spawn(function()
+    -- auto-compact before the history gets too big; plain trimming if it fails or is off
+    if S.settings.auto_compact ~= false and conv.bytes > agent.budget(S) * 0.8 and #conv.msgs > 2 then
+      agent.compactNow(S, conv, false)
+    end
+    agent.trim(S, conv)
+    store.addMsg(conv, "user", O({ role = "user", content = A({ O({ type = "text", text = text }) }) }),
+      { { k = "user", text = text } })
+    if S.pendingSystem then
+      store.addMsg(conv, "system", O({ role = "system", content = S.pendingSystem }), {})
+      S.pendingSystem = nil
+    end
+    S.dirty = true
+    agent.loop(S, conv)
+  end)
 end
 
--- /compact: ask for a summary, then restart the context from it.
+local SUMMARY_PROMPT = "Write a summary of our conversation so far for your own future reference, because the history is about to be replaced by it. Keep: the goals, decisions, facts learned about this computer and its machines (component and worker addresses, methods that worked), files written and what they do, the current task list, and anything still open or in progress. Be complete but compact. Reply with the summary only, no tool calls."
+
+-- Replaces the history with a summary written by Claude (inside a task). The old turns go to
+-- the chat's archive file first. continuing: the turn is still running, so the summary ends
+-- with a request to carry on. Returns true on success.
+function agent.compactNow(S, conv, continuing)
+  if #conv.msgs == 0 then return false end
+  local before = S.status
+  S.status = "compacting the conversation"
+  S.dirty = true
+  local msgs = jsons(conv)
+  msgs[#msgs + 1] = json.encode(O({ role = "user", content = A({ O({ type = "text", text = SUMMARY_PROMPT }) }) }))
+  local st = S.settings
+  local body, beta = api.body({ model = st.model, max_tokens = 8000, effort = "low", fallbacks = st.fallbacks,
+    system = json.encode(A({ O({ type = "text", text = conv.system }) })), tools = tools.json(), messages = msgs })
+  msgs = nil
+  local r = api.stream(S.key, body, beta, { wait = function() S.wait(0) end,
+    cancelled = function() return S.cancel end, event = function() S.dirty = true end })
+  body = nil
+  S.status = before
+  if not r.ok then
+    note(S, conv, "Compacting failed: " .. explain(r), "error")
+    return false
+  end
+  account(S, conv, r, st.model)
+  local parts = {}
+  for _, b in ipairs(r.content or {}) do if b.type == "text" then parts[#parts + 1] = b.text end end
+  local summary = table.concat(parts, "\n")
+  if summary == "" then note(S, conv, "Compacting failed: empty summary.", "error"); return false end
+  local n, oldBytes = #conv.msgs, conv.bytes
+  store.archive(conv, conv.msgs, 1, n)
+  conv.msgs, conv.bytes = {}, 0
+  local text = "Summary of our earlier conversation (the full history was replaced by this):\n\n" .. summary
+  if continuing then text = text .. "\n\nYou were in the middle of the task above: continue it." end
+  store.addMsg(conv, "user", O({ role = "user", content = A({ O({ type = "text", text = text }) }) }),
+    { { k = "note", lvl = "info", text = "Compacted " .. n .. " messages (" .. math.floor(oldBytes / 1024) ..
+      " KB) into this summary; the full messages are in the chat's archive file." }, { k = "text", text = summary } })
+  conv.compactions = (conv.compactions or 0) + 1
+  kernel.log("I", "compact msgs=" .. n .. " kb=" .. math.floor(oldBytes / 1024) .. " -> " .. math.floor(conv.bytes / 1024))
+  store.save(conv)
+  return true
+end
+
+-- /compact
 function agent.compact(S)
   local conv = S.conv
   if #conv.msgs == 0 then return end
+  S.busy, S.cancel, S.t0 = true, false, computer.uptime()
   S.spawn(function()
-    S.busy, S.cancel, S.t0 = true, false, computer.uptime()
-    S.status = "compacting"
-    local msgs = jsons(conv)
-    msgs[#msgs + 1] = json.encode(O({ role = "user", content = A({ O({ type = "text", text =
-      "Write a summary of our conversation so far for your own future reference, because the history is about to be replaced by it. Keep: the goals, decisions, facts learned about this computer and its machines (component addresses, methods that worked), files written and what they do, and anything still open. Be complete but compact. Reply with the summary only, no tool calls." }) }) }))
-    local st = S.settings
-    local body, beta = api.body({ model = st.model, max_tokens = 8000, effort = "low", fallbacks = st.fallbacks,
-      system = json.encode(A({ O({ type = "text", text = conv.system }) })), tools = tools.json(), messages = msgs })
-    local r = api.stream(S.key, body, beta, { wait = function() S.wait(0) end,
-      cancelled = function() return S.cancel end, event = function() S.dirty = true end })
-    if r.ok then
-      account(S, conv, r, st.model)
-      local parts = {}
-      for _, b in ipairs(r.content or {}) do if b.type == "text" then parts[#parts + 1] = b.text end end
-      local summary = table.concat(parts, "\n")
-      if summary ~= "" then
-        local n = #conv.msgs
-        conv.msgs, conv.bytes = {}, 0
-        store.addMsg(conv, "user", O({ role = "user", content = A({ O({ type = "text", text =
-          "Summary of our earlier conversation (the full history was replaced by this):\n\n" .. summary }) }) }),
-          { { k = "note", lvl = "info", text = "Compacted " .. n .. " messages into this summary:" }, { k = "text", text = summary } })
-        kernel.log("I", "compact msgs=" .. n .. " bytes=" .. conv.bytes)
-      else
-        note(S, conv, "Compacting failed: empty summary.", "error")
-      end
-    else
-      note(S, conv, "Compacting failed: " .. explain(r), "error")
-    end
+    agent.compactNow(S, conv, false)
     S.busy, S.status = false, nil
     store.save(conv)
     S.dirty = true

@@ -7,6 +7,7 @@ local edit = require("edit")
 local ui = require("ui")
 local agent = require("agent")
 local setup = require("setup")
+local net = require("net")
 local fs = kernel.fs
 local app = {}
 local S = { mods = {}, history = {}, scroll = 0, sideScroll = 0, sessionCost = 0, dirty = true }
@@ -147,7 +148,9 @@ function S.settingsRows()
       hint = "Shift+Tab cycles this anywhere." },
     { label = "Auto-allow get*/is*/list* calls", show = onoff("auto_read_calls"), act = function() st.auto_read_calls = not st.auto_read_calls; save() end,
       hint = "Component methods whose names start with get, is, has, list, count or can run without asking." },
-    { label = "History budget (KB)", show = function() return tostring(st.history_kb) end, num = { "history_kb", 16, 512 },
+    { label = "History budget (KB)", show = function()
+        return (tonumber(st.history_kb) or 0) <= 0 and ("auto: " .. math.floor(agent.budget(S) / 1024) .. " (a quarter of the RAM)") or tostring(st.history_kb)
+      end, num = { "history_kb", 0, 2048 },
       hint = "When a chat's messages exceed this, the oldest turns are dropped (or use /compact). Keep it well under the RAM." },
     { label = "Tool result limit (KB)", show = function() return tostring(st.tool_result_kb) end, num = { "tool_result_kb", 1, 64 },
       hint = "Longer tool output is cut before it is sent." },
@@ -173,6 +176,15 @@ function S.settingsRows()
       act = function() S.overlay = nil; setup.keyScreen(S) end, hint = "Enter the key again (Enter on this row)." },
     { label = "Encrypt key with a passphrase", show = function() return store.keyKind() == "aes" and "encrypted" or "plain" end,
       act = function() S.overlay = nil; setup.encryptScreen(S) end, hint = "Needs a tier 2+ Data Card. The passphrase is asked at every boot." },
+    { label = "Auto-compact", show = onoff("auto_compact"), act = function() st.auto_compact = not st.auto_compact; save() end,
+      hint = "When a chat nears the history budget, Claude summarizes it instead of dropping turns (old turns go to an archive file)." },
+    { label = "Workers", show = function()
+        if not net.available() then return "no network card" end
+        local n = 0
+        for _, w in ipairs(net.workers) do n = n + w.n end
+        return #net.workers .. " found (" .. n .. " components)  Enter: search again"
+      end, act = function() S.overlay = nil; S.scanWorkers(true) end,
+      hint = "Worker computers lend their components over the network. /worker-flash makes one." },
     { label = "Write Claude BIOS to the EEPROM", show = function() return setup.biosState() end,
       act = function() S.overlay = nil; setup.flash(S) end, hint = "Replaces the EEPROM's contents with /claude/bios.lua." },
   }
@@ -257,6 +269,8 @@ local function cmd(line)
   elseif name == "clear-tasks" then conv.tasks = {}
   elseif name == "key" then setup.keyScreen(S)
   elseif name == "flash" then setup.flash(S)
+  elseif name == "workers" then S.scanWorkers(true)
+  elseif name == "worker-flash" then setup.workerFlash(S)
   elseif name == "update" then S.update()
   elseif name == "log" then
     local ls = kernel.logLines()
@@ -283,7 +297,7 @@ local function cmd(line)
 end
 
 local COMMANDS = { "/new", "/compact", "/model ", "/effort ", "/mode ", "/rename ", "/cost", "/clear-tasks", "/key",
-  "/flash", "/update", "/log", "/lock", "/unlock", "/reboot", "/system ", "/help" }
+  "/flash", "/workers", "/worker-flash", "/update", "/log", "/lock", "/unlock", "/reboot", "/system ", "/help" }
 
 local function submit()
   local text = S.ed:text()
@@ -307,7 +321,7 @@ end
 
 -------------------------------------------------------------------- drops
 local OSFILES = { ["init.lua"] = "/init.lua", ["bios.lua"] = "/claude/bios.lua" }
-for _, m in ipairs({ "app", "agent", "api", "edit", "gfx", "http", "json", "md", "setup", "store", "tools", "ui" }) do
+for _, m in ipairs({ "app", "agent", "api", "edit", "gfx", "http", "json", "md", "net", "setup", "store", "tools", "ui", "worker" }) do
   OSFILES[m .. ".lua"] = "/claude/" .. m .. ".lua"
 end
 
@@ -365,6 +379,27 @@ function S.installDrop(install)
   else
     S.shutdown(true)
   end
+end
+
+-------------------------------------------------------------------- workers
+function S.scanWorkers(report)
+  if not net.available() then
+    if report then S.flashMsg("No network card in this computer", gfx.c.red) end
+    return
+  end
+  S.spawn(function()
+    local found, err = net.discover(S.wait, 2)
+    if report and S.conv then
+      local lines = {}
+      for _, w in ipairs(found or {}) do
+        lines[#lines + 1] = string.format("  %s  (%s)  %d components, %d KB free", w.name, w.id, w.n, math.floor(w.mem / 1024))
+      end
+      agent.note(S, S.conv, found and (#found .. " worker computer(s) answered" .. (#found > 0 and ":\n" .. table.concat(lines, "\n") or
+        ". Check that each worker is running, has the same token (/worker-flash) and is connected through relays or the rack.")) or
+        ("Worker search failed: " .. tostring(err)), found and "info" or "error")
+    end
+    S.dirty = true
+  end)
 end
 
 -------------------------------------------------------------------- /update
@@ -514,6 +549,7 @@ local function handle(sig)
     else S.scroll = math.max(0, S.scroll + dir * 3) end
     S.dirty = true
   elseif ev == "drop_file" then onDrop(sig[3], sig[4] or "")
+  elseif ev == "modem_message" then net.handle(sig)
   elseif ev == "screen_resized" then kernel.fitScreen(S.settings.fit_screen); gfx.init(); S.dirty = true
   elseif ev == "component_added" or ev == "component_removed" then fs.remount()
   end
@@ -532,6 +568,16 @@ function app.main()
   fs.makeDirectory("/home")
   S.ed = edit.new({ multi = true, hist = S.history })
   setup.ensure(S)
+  if not S.settings.worker_token or S.settings.worker_token == "" then
+    local card = store.dataCard()
+    local raw = card and card.random(12)
+    local t = {}
+    for i = 1, 12 do t[i] = string.format("%02x", raw and raw:byte(i) or math.random(0, 255)) end
+    S.settings.worker_token = table.concat(t)
+    store.saveSettings(S.settings)
+  end
+  net.init(S.settings.worker_token)
+  if net.available() then S.scanWorkers(false) end
   S.list = store.list()
   S.newChat()
   kernel.log("I", "ready mem=" .. computer.freeMemory() .. " res=" .. gfx.W .. "x" .. gfx.H .. " vram=" .. tostring(gfx.buffered))
@@ -552,6 +598,10 @@ function app.main()
     if S.needKey and not S.busy then S.needKey = false; setup.keyScreen(S) end
     kernel.logTick()
     if S.busy then S.dirty = true end
+    if computer.uptime() - (S.lastTop or 0) >= 2 then -- keep the top bar (free memory) current;
+      S.lastTop = computer.uptime()                   -- only changed rows reach the screen
+      S.dirty = true
+    end
     if S.dirty and computer.uptime() >= nextFrame then
       S.dirty = false
       ui.draw(S)

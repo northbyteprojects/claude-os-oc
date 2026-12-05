@@ -108,16 +108,18 @@ All requests go out **from the server**, with the server's IP address.
 5. For machines: an **Adapter** touching each machine you want Claude to read, connected to the
    computer by cable (section 7).
 
-### Component limit, and the rack server alternative
+### Component limit
 
 A computer can only talk to a limited number of components at once: **16 with a tier 3 CPU**
 (`cpuComponentCount`). Screen, keyboard, GPU, internet card, data card, EEPROM, each drive, a
 disk drive and a chat box already use about 12, and **every Adapter is one more**. Remove what
-you no longer need (the disk drive and a spare hard disk after installing) to make room.
+you no longer need (the disk drive and a spare hard disk after installing) to make room, use a
+rack server (64 components), and add **worker computers** for everything beyond that (below).
 
-For more machines or more memory, use a **Server (Tier 3)** in a **Rack** instead of the case.
-Claude OS runs on it unchanged (it is the same kind of computer). From the mod's manual and
-slot data:
+### The main server (most RAM)
+
+Claude OS runs unchanged on a **Server (Tier 3)** in a **Rack**, which has twice the RAM of
+the case. From the mod's manual and slot data:
 
 | | Computer Case (Tier 3) | Server (Tier 3) |
 | --- | --- | --- |
@@ -132,19 +134,87 @@ slot data:
 - **Server (Tier 3)**: Assembler, 960 EU/t (EV), from a Computer Case (Tier 3), 2 Microchip
   (Tier 3), **an IV circuit** and 2 Memory (Tier 3.5), so an IV-tier step.
 - **Component Bus (Tier 3)**: Circuit Assembler, 480 EU/t; 16 more components each.
-- Put the server in the rack, then open the server (right-click its spot on the rack's front)
-  and fill it like the case: CPU, RAM, hard disk, EEPROM, GPU (tier 3 slot), internet and data
-  card (tier 2 slots), component buses. Screen, keyboard, cables to Adapters and the chat box
-  connect to the rack's sides; in the **rack's GUI**, connect the server to the bus of each side
-  it should use (thick lines = full component access). Power the rack, not the server.
-- **Terminal Server + Remote Terminal** (optional): a virtual screen and keyboard in a handheld
-  terminal, so you can use Claude OS away from the wall. 2 / 4 / 8 terminals per server tier.
+
+Build it:
+
+1. Place the Rack and power it (Power Converter next to it; a Capacitor helps). Power the rack,
+   not the server.
+2. Put the Server (Tier 3) in the rack and open it (right-click its spot on the rack's front).
+   Fill it: **CPU (Tier 3)**, **4x Memory (Tier 3.5)**, the **hard disk with Claude OS** (you can
+   move the one from your case: chats and settings come along), the **Claude BIOS EEPROM**,
+   **Graphics Card (Tier 3)** in a tier 3 card slot, **Network Card** in the other tier 3 slot
+   (for workers), **Internet Card** and **Data Card** in the tier 2 slots, and up to 3
+   **Component Bus (Tier 3)**.
+3. Cable the screen + keyboard, the chat box and your local Adapters to one side of the rack
+   (say the left). Run a cable from another side (say the back) to a **Relay**: that is the
+   network to the workers.
+4. Open the **rack's GUI** and draw the server's connections: a **thick line** from the server
+   to the left side's bus (screen, keyboard, Adapters: full component access) and a **thin
+   line** from its Network Card to the back side's bus (messages only, no components shared).
+5. Turn the server on (from the rack's GUI or the server's own GUI).
+
+With 4 MB the history budget is about **1 MB** (auto: a quarter of the RAM), roughly eight
+times the old default; see "How much Claude remembers" in section 6.
+
+### Worker computers (effectively unlimited machines)
+
+A worker is a cheap computer that lends its components (Adapters, i.e. machines) to Claude OS
+over the network. It needs **no hard disk and no OS**: just its EEPROM with the worker firmware.
+Claude sees every worker's machines as if they were local, as `<worker id>/<address>`, and the
+same permission rules apply (reads run, changes ask). Each worker has its own component limit,
+and relays keep components apart, so the limits never add up: one worker per 16 machines (or
+64 with a rack server) and as many workers as you like.
+
+**Parts per worker** (either):
+- a **Computer Case** with a CPU (tier 2 case: tier 2 CPU, 12 components; tier 3 case: tier 3
+  CPU, 16), **one RAM stick** (the firmware needs very little), a **Network Card** and the EEPROM,
+  cabled to its Adapters; or
+- a **Server** in a rack (more components with component buses), same cards.
+
+**Make the worker EEPROM** (on the main Claude OS computer):
+1. Type `/worker-flash` and give the worker a name.
+2. Take the **Claude BIOS EEPROM out** of the main computer (Claude OS keeps running) and put
+   in the EEPROM that should become the worker. Claude OS writes the firmware with your
+   computer's shared token.
+3. Take that EEPROM out, put it in the worker, and put the Claude BIOS back.
+   (If your computer refuses EEPROM swaps while running: the firmware is also saved as
+   `/home/worker-firmware.lua`; flash it from OpenOS with `flash -q /home/worker-firmware.lua "Worker 1"`.)
+
+**Wire it:**
+```
+  [main computer] --cable-- [Relay] --cable-- [Relay] --cable-- ...
+                               |                 |
+                     [worker 1 case/server]  [worker 2]
+                        |   |   |               |  |
+                   Adapters on its own cable   Adapters
+```
+- Each worker's Adapters sit on **its own cable network**; join the networks only through
+  **Relays** (they pass messages, not components) or, in a rack, through **thin lines**.
+- A message crosses at most **5 relays**. Avoid loops in the relay network.
+- Relays also work wirelessly (with a Wireless Network Card inside, up to 400 blocks) or with
+  Linked Cards (paired, any distance, across dimensions).
+- Start the worker (it has no screen; if you give it a GPU and screen it shows a status line),
+  then type `/workers` on the main computer. The top bar shows how many workers answered.
+
+Claude can then say things like "list everything on the workers" or loop over them in Lua with
+`remote.list(id)` and `remote.invoke(address, method, ...)`. A worker refuses to let the tools
+use its internet card, network card, computer or EEPROM writes.
+
+**Why workers cannot add memory to Claude's context:** every request to Claude is one block of
+text that the internet card sends in one piece, from the one machine it sits in, so the whole
+conversation has to fit in that machine's RAM (and the API only accepts the encrypted
+connection the card makes, so it cannot be streamed from several machines). The largest context
+therefore comes from the main computer's RAM: a Tier 3 server with 4 x Memory (Tier 3.5).
+Auto-compact keeps the important parts when a chat outgrows it.
+
+**Terminal Server + Remote Terminal** (optional): a virtual screen and keyboard in a handheld
+terminal, so you can use Claude OS away from the wall. 2 / 4 / 8 terminals per server tier.
 
 ## 4. Install
 
 The files are in [`os/`](os/): `init.lua` (the OS kernel), modules (`app`, `agent`, `api`,
-`ui`, `md`, `json`, `http`, `gfx`, `edit`, `store`, `tools`, `setup`), `bios.lua` (the EEPROM
-BIOS) and `claude-install.lua`. On the drive they become `/init.lua` and `/claude/*.lua`;
+`ui`, `md`, `json`, `http`, `net`, `gfx`, `edit`, `store`, `tools`, `setup`), `bios.lua` (the
+EEPROM BIOS), `worker.lua` (the worker firmware) and `claude-install.lua`. On the drive they become `/init.lua` and `/claude/*.lua`;
 chats and settings go to `/claude/data/`, Claude's working folder is `/home`.
 
 A blank EEPROM cannot write itself, and files have to reach the drive somehow, so the first
@@ -175,8 +245,8 @@ OpenOS saves dropped files in its current folder.
 1. Boot the OpenOS floppy with the Lua BIOS as in A.
 2. Make a folder on the hard disk and enter it, e.g. `mkdir /mnt/abc/inst` and `cd /mnt/abc/inst`
    (`abc` = first letters of the hard disk's address; `ls /mnt` lists them).
-3. In Windows Explorer select **all files in `os/`** (15 files plus `manifest.txt`; at most 16
-   per drop) and drag them onto the open screen.
+3. In Windows Explorer select the files in `os/` and drag them onto the open screen, in two
+   batches (at most 16 files per drop; there are 17 plus `manifest.txt`).
 4. Run `./claude-install.lua`, then remove the floppy and reboot. Delete `/inst` later if you like.
 
 ### C. Server files (no OpenOS at all)
@@ -239,7 +309,8 @@ right-click to delete it.
 **Commands**: `/new`, `/compact` (replace the history with a summary), `/model <name>`,
 `/effort <low|medium|high|xhigh|max>`, `/mode <default|accept|plan|bypass>`, `/rename <title>`,
 `/cost`, `/clear-tasks`, `/key`, `/flash`, `/update`, `/log`, `/lock` (only you can use the computer),
-`/unlock`, `/system <text>`, `/reboot`, `/help`.
+`/unlock`, `/workers` (find worker computers), `/worker-flash` (make a worker EEPROM), `/system <text>`,
+`/reboot`, `/help`.
 
 **Permission modes.** Default: reading files and listing components run at once; writing files,
 running Lua and calling components ask first. Methods whose names start with get, is, has, list,
@@ -251,8 +322,15 @@ Bypass: nothing asks. At each prompt: **Y** yes, **A** yes for this tool for the
 decides how much to think); effort sets the depth and the token spend. With "Refusal fallbacks"
 on, a request the model declines on policy grounds is retried by the API on a fallback model.
 
-**Memory.** The OS needs about 220 KB of the 2 MB. A chat's history is kept under the
-"History budget" (128 KB by default): the oldest turns are dropped first, or use `/compact`.
+**How much Claude remembers.** Claude only sees what the computer sends with each message, so
+a chat is kept under the **History budget** (settings, F2; "auto" = a quarter of the RAM:
+512 KB on 2 MB, about 1 MB on a 4 MB server). The OS itself needs about 250 KB. With
+**Auto-compact** on (default), a chat that nears the budget is summarized by Claude and the
+history is replaced by that summary; this also happens in the middle of a long tool session,
+after which Claude carries on. The full old turns are kept in an archive file beside the chat
+(`/claude/data/chats/<id>.archive`). With auto-compact off, the oldest turns are dropped instead.
+`/compact` does it on demand. For things that must survive across chats, ask Claude to keep
+notes in a file such as `/home/notes.md`.
 
 **Dropping files.** Drag files from your PC onto the open screen: they are saved in `/home`
 (with their folder), where Claude can read them. Claude OS files are offered as an update.

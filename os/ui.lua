@@ -190,6 +190,8 @@ local function topbar(S, R)
   local m = api.model(S.settings.model)
   local parts = { m.name .. " · " .. S.settings.effort }
   if S.ctx then parts[#parts + 1] = "ctx " .. fmtk(S.ctx) end
+  local net = require("net")
+  if #net.workers > 0 then parts[#parts + 1] = #net.workers .. " worker" .. (#net.workers > 1 and "s" or "") end
   if S.conv then parts[#parts + 1] = string.format("$%.4f", S.conv.cost or 0) end
   parts[#parts + 1] = string.format("session $%.4f", S.sessionCost or 0)
   parts[#parts + 1] = fmtk(computer.freeMemory()) .. "B free"
@@ -431,6 +433,7 @@ local HELP = {
   "Commands",
   "  /new  /compact  /model <id>  /effort <level>  /mode <name>  /rename <title>  /cost  /clear-tasks",
   "  /key (enter the API key again)  /flash (write the Claude BIOS to the EEPROM)  /log  /lock /unlock  /reboot",
+  "  /workers (find worker computers)  /worker-flash (turn an EEPROM into a worker)",
   "",
   "Permission modes",
   "  Default: reads run, Claude asks before writing files, running Lua or calling components",

@@ -15,7 +15,7 @@ local CHATS = DIR .. "chats/"
 
 store.defaults = {
   model = "claude-opus-5-5", effort = "high", max_tokens = 32000, show_thinking = false,
-  fallbacks = true, mode = "default", auto_read_calls = true, history_kb = 128,
+  fallbacks = true, mode = "default", auto_read_calls = true, history_kb = 0, auto_compact = true,
   tool_result_kb = 8, system_prompt = "", sidebar = true, tasks_panel = true, fit_screen = true,
   log_chat = "errors", log_chat_range = 8, log_upload = "off", log_url = "", log_gist = "",
   log_token = "", log_interval = 0, log_debug = false,
@@ -28,6 +28,10 @@ function store.loadSettings()
   if data then
     local ok, v = pcall(json.decode, data)
     if ok and type(v) == "table" then s = v end
+  end
+  if not s.settings_v then -- 1.0 saved its 128 KB default; now 0 = sized from the RAM
+    if s.history_kb == 128 or s.history_kb == 96 then s.history_kb = 0 end
+    s.settings_v = 2
   end
   for k, v in pairs(store.defaults) do if s[k] == nil then s[k] = v end end
   return s
@@ -155,6 +159,18 @@ function store.save(conv)
   return ok, err
 end
 
+-- Appends messages first..last (what the screen showed for them) to chats/<id>.archive
+-- before compaction or trimming removes them, so nothing is lost for good.
+function store.archive(conv, msgs, first, last)
+  local parts = {}
+  for i = first, last do
+    local m = msgs[i]
+    if m and #m.view > 0 then parts[#parts + 1] = "V " .. viewJson(m.view) .. "\n" end
+    if i % 50 == 0 then kernel.yield() end
+  end
+  if #parts > 0 then fs.write(CHATS .. conv.id .. ".archive", table.concat(parts), true) end
+end
+
 function store.load(id)
   local data, err = fs.read(CHATS .. id .. ".chat")
   if not data then return nil, err end
@@ -239,6 +255,7 @@ end
 
 function store.delete(id)
   fs.remove(CHATS .. id .. ".chat")
+  fs.remove(CHATS .. id .. ".archive")
   local list = store.list()
   for i = #list, 1, -1 do if list[i].id == id then table.remove(list, i) end end
   saveIndex(list)

@@ -225,6 +225,60 @@ function setup.flash(S)
   if S then S.dirty = true end
 end
 
+-------------------------------------------------------------------- workers
+-- Writes worker.lua (with this computer's worker token) to a second EEPROM, swapped into
+-- this computer while it runs: the running OS does not need its EEPROM. Also saves the
+-- firmware as /home/worker-firmware.lua for OpenOS's `flash` command.
+function setup.workerFlash(S)
+  local code = fs.read("/claude/worker.lua")
+  if not code then info("Missing file", { "/claude/worker.lua is missing; run /update." }); S.dirty = true; return end
+  local a = code:find("@TOKEN@", 1, true)
+  if not a then info("Unexpected file", { "worker.lua has no token placeholder." }); S.dirty = true; return end
+  code = code:sub(1, a - 1) .. S.settings.worker_token .. code:sub(a + 7)
+  fs.write("/home/worker-firmware.lua", code)
+  local n = 1
+  for _ in ipairs(require("net").workers) do n = n + 1 end
+  local label = setup.ask("Name the worker", { "A name shown in /workers and on the worker's screen (if it has one)." },
+    "Name", false, "Worker " .. n)
+  if not label then S.dirty = true; return end
+  local ours = component.list("eeprom")()
+  local target
+  while not target do
+    page("Swap the EEPROM", {
+      "1. Take the Claude BIOS EEPROM out of this computer. Claude OS keeps running without it.",
+      "2. Put in the EEPROM that should become the worker (any EEPROM; its contents are replaced).",
+      "",
+      { "Waiting for the second EEPROM ...", c.yellow },
+      { "If your computer does not allow swapping while running, press Esc and use OpenOS instead: " ..
+        "flash -q /home/worker-firmware.lua \"" .. label .. "\" (the file is on this drive).", c.dim },
+    }, nil, "Esc: cancel")
+    local sig = kernel.pull(0.5)
+    if sig and sig[1] == "key_down" and sig[4] == 1 then S.dirty = true; return end
+    for e in component.list("eeprom") do if e ~= ours then target = e end end
+  end
+  local size = component.invoke(target, "getSize")
+  if #code > size then info("Too big", { "worker.lua is " .. #code .. " bytes; the EEPROM holds " .. size .. "." }); S.dirty = true; return end
+  local ok, err = pcall(component.invoke, target, "set", code)
+  if ok then pcall(component.invoke, target, "setLabel", label) end
+  kernel.log("I", "worker flashed ok=" .. tostring(ok))
+  if not ok then info("Could not write the EEPROM", { tostring(err) }); S.dirty = true; return end
+  while true do
+    page("Worker EEPROM written", {
+      "\"" .. label .. "\" is ready.",
+      "",
+      "1. Take it out and put it in the worker computer (CPU, RAM, network card, this EEPROM; component buses on a server).",
+      "2. Put the Claude BIOS EEPROM back into this computer.",
+      "3. Start the worker, then type /workers here.",
+      "",
+      { "Waiting for the Claude BIOS EEPROM ... (any key to finish now)", c.yellow },
+    }, nil, "")
+    local sig = kernel.pull(0.5)
+    if sig and sig[1] == "key_down" then break end
+    if component.list("eeprom")() == ours then break end
+  end
+  S.dirty = true
+end
+
 -------------------------------------------------------------------- startup
 function setup.ensure(S)
   local kind = store.keyKind()

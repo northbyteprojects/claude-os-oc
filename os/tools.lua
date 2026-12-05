@@ -2,6 +2,7 @@
 -- kinds: read (runs without asking), edit (files), exec (run_lua), call (component methods),
 -- meta (task list, wait). Modes: default, acceptEdits, plan (read-only), bypass.
 local json = require("json")
+local net = require("net")
 local fs = kernel.fs
 local tools = {}
 
@@ -30,10 +31,10 @@ tools.defs = {
     description = "Delete a file or a folder (with its contents).",
     input_schema = schema({ path = str("Path to delete") }, { "path" }) },
   { name = "run_lua", kind = "exec",
-    description = "Run Lua (5.2/5.3) on this computer and return what it prints and returns. Available: string, table, math, os.time/clock/date, unicode, json.encode/decode, component (list, invoke, proxy, methods, doc, type), computer.uptime/freeMemory/totalMemory/energy/maxEnergy, fs.read/list/exists/isDirectory/size (read-only), sleep(seconds). Use it for loops over many machines or to compute things. Code that runs about 5 s without calling sleep() or a component is stopped by the machine. The internet card, EEPROM writes, raw calls on the boot drive and the API key/settings files are not available.",
+    description = "Run Lua (5.2/5.3) on this computer and return what it prints and returns. Available: string, table, math, os.time/clock/date, unicode, json.encode/decode, component (list, invoke, proxy, methods, doc, type), remote.workers() / remote.list(workerId) / remote.invoke('<worker>/<address>', method, ...) for worker computers, computer.uptime/freeMemory/totalMemory/energy/maxEnergy, fs.read/list/exists/isDirectory/size (read-only), sleep(seconds). Use it for loops over many machines or to compute things. Code that runs about 5 s without calling sleep() or a component is stopped by the machine. The internet card, EEPROM writes, raw calls on the boot drive and the API key/settings files are not available.",
     input_schema = schema({ code = str("Lua source; `return` values are shown") }, { "code" }) },
   { name = "list_components", kind = "read",
-    description = "List the components attached to this computer (cards, screens, Adapters with the machines next to them, e.g. GregTech machines as gt_machine). Returns type and full address.",
+    description = "List the components attached to this computer (cards, screens, Adapters with the machines next to them, e.g. GregTech machines as gt_machine), including those of worker computers on the network (addresses like 3fa29c01/<address>). Returns type and full address.",
     input_schema = schema({ filter = str("Only types containing this text") }) },
   { name = "component_info", kind = "read",
     description = "Show the methods of one component with their documentation.",
@@ -98,6 +99,30 @@ function tools.guard(addr, method)
     return "raw access to the boot drive is not allowed; use the file tools (or fs.read in Lua)"
   end
 end
+
+-- Worker components: the worker refuses these too; checked here first.
+local REMOTE_DENY = { internet = true, modem = true, tunnel = true, computer = true }
+function tools.remoteGuard(ctype, method)
+  if REMOTE_DENY[ctype] then return "a worker's " .. ctype .. " is not available to the tools" end
+  if ctype == "eeprom" and EEPROM_WRITES[method] then return "writing a worker's EEPROM is not allowed" end
+end
+
+-- Type of a remote component from the cache (no network traffic), or nil.
+local function remoteType(addr)
+  local wp, cp = tostring(addr):match("^(%x+)/(.*)$")
+  if not wp then return nil end
+  local w = net.worker(wp)
+  if not (w and w.comps) then return nil end
+  local found
+  for _, c in ipairs(w.comps) do
+    if c.addr:sub(1, #cp) == cp then
+      if found then return nil end
+      found = c
+    end
+  end
+  return found and found.type
+end
+local function isRemote(addr) return tostring(addr):find("/", 1, true) ~= nil end
 
 local function guardedInvoke(addr, method, ...)
   local why = tools.guard(addr, method)
@@ -211,7 +236,11 @@ function tools.permission(name, input, mode, conv, settings)
     return "deny", "the API key and settings are off limits"
   end
   if kind == "read" or kind == "meta" then return "allow" end
-  if name == "call_component" then
+  if name == "call_component" and isRemote(input.address) then
+    local t = remoteType(input.address)
+    local why = t and tools.remoteGuard(t, tostring(input.method))
+    if why then return "deny", why end
+  elseif name == "call_component" then
     local addr, rerr = tools.resolve(input.address)
     if not addr then return "deny", rerr end
     local why = tools.guard(addr, tostring(input.method))
@@ -246,7 +275,9 @@ function tools.summary(name, input)
   elseif name == "list_components" then return "Components(" .. s(input.filter or "") .. ")"
   elseif name == "component_info" then return "Info(" .. s(input.address, 12) .. ")"
   elseif name == "call_component" then
-    local ok, t = pcall(component.type, tools.resolve(input.address) or "")
+    local ok, t
+    if isRemote(input.address) then ok, t = true, remoteType(input.address) or s(input.address, 12)
+    else ok, t = pcall(component.type, tools.resolve(input.address) or "") end
     return "Call(" .. (ok and t or s(input.address, 10)) .. "." .. s(input.method, 40) .. ")"
   elseif name == "update_tasks" then return "Tasks(" .. #(input.tasks or {}) .. ")"
   elseif name == "wait" then return "Wait(" .. s(input.seconds) .. " s)"
@@ -363,6 +394,31 @@ function impl.run_lua(input, ctx)
       energy = computer.energy, maxEnergy = computer.maxEnergy, address = computer.address },
     fs = { read = guardedRead, list = fs.list, exists = fs.exists, isDirectory = fs.isDirectory, size = fs.size },
     sleep = function(s) coroutine.yield(SLEEP, tonumber(s) or 0) end,
+    remote = {
+      workers = function()
+        local out = {}
+        for _, w in ipairs(net.ensure(ctx.wait) or {}) do out[#out + 1] = { id = w.id, name = w.name, components = w.n } end
+        return out
+      end,
+      list = function(id)
+        local w = net.worker(tostring(id or ""))
+        if not w then return nil, "no such worker" end
+        local list, err = net.components(w, ctx.wait)
+        if not list then return nil, err end
+        local out = {}
+        for _, c in ipairs(list) do out[#out + 1] = { address = w.id .. "/" .. c.addr, type = c.type } end
+        return out
+      end,
+      invoke = function(addr, method, ...)
+        local w, caddr, ctype = net.resolve(tostring(addr), ctx.wait)
+        if not w then error(caddr, 2) end
+        local why = tools.remoteGuard(ctype, method)
+        if why then error(why, 2) end
+        local ok, v = net.invoke(w, caddr, method, table.pack(...), ctx.wait)
+        if not ok then error(v, 2) end
+        return table.unpack(v, 1, v.n or #v)
+      end,
+    },
     coroutine = copy(coroutine),
   }
   env._G = env
@@ -399,7 +455,7 @@ function impl.run_lua(input, ctx)
   return text
 end
 
-function impl.list_components(input)
+function impl.list_components(input, ctx)
   local filter = input.filter and tostring(input.filter):lower() or nil
   local rows = {}
   for addr, t in component.list() do
@@ -409,11 +465,37 @@ function impl.list_components(input)
     end
   end
   table.sort(rows)
-  if #rows == 0 then return "no components" .. (filter and (" matching " .. filter) or "") end
+  if #rows == 0 then rows[1] = "(no local components" .. (filter and (" matching " .. filter) or "") .. ")" end
+  if net.available() and ctx then
+    local workers = net.ensure(ctx.wait) or {}
+    for _, w in ipairs(workers) do
+      local list, err = net.components(w, ctx.wait)
+      rows[#rows + 1] = string.format("-- worker %s (%s): %s", w.name, w.id, list and (#list .. " components") or tostring(err))
+      for _, c in ipairs(list or {}) do
+        if not filter or c.type:lower():find(filter, 1, true) then
+          rows[#rows + 1] = string.format("%-24s %s/%s", c.type, w.id, c.addr)
+        end
+      end
+    end
+    if #workers == 0 then rows[#rows + 1] = "-- no worker computers answered on the network" end
+  end
   return table.concat(rows, "\n")
 end
 
 function impl.component_info(input, ctx)
+  if isRemote(input.address) then
+    local w, caddr, ctype = net.resolve(input.address, ctx.wait)
+    if not w then return caddr, true end
+    local ok, v = net.request(w.addr, "info", caddr, nil, nil, ctx.wait, 10)
+    if not ok then return "error: " .. tostring(v), true end
+    local ms = type(v) == "table" and v.methods or {}
+    table.sort(ms, function(x, y) return tostring(x[1]) < tostring(y[1]) end)
+    local out = { ctype .. " " .. w.id .. "/" .. caddr .. " on worker " .. w.name .. " (" .. #ms .. " methods)" }
+    for _, m in ipairs(ms) do
+      out[#out + 1] = "  " .. tostring(m[1]) .. ((m[3] and m[3] ~= "") and (": " .. tostring(m[3])) or "")
+    end
+    return table.concat(out, "\n")
+  end
   local addr, err = tools.resolve(input.address)
   if not addr then return err, true end
   local methods = component.methods(addr)
@@ -435,6 +517,26 @@ function impl.component_info(input, ctx)
 end
 
 function impl.call_component(input, ctx)
+  if isRemote(input.address) then
+    local w, caddr, ctype = net.resolve(input.address, ctx.wait)
+    if not w then return caddr, true end
+    local why = tools.remoteGuard(ctype, input.method)
+    if why then return "not allowed: " .. why, true end
+    local args = {}
+    if type(input.args) == "table" then
+      for k = 1, #input.args do
+        local v = input.args[k]
+        if v ~= json.null then args[k] = v end
+      end
+      args.n = #input.args
+    end
+    local ok, v = net.invoke(w, caddr, input.method, args, ctx.wait)
+    if not ok then return "error: " .. tostring(v), true end
+    if type(v) ~= "table" or (v.n or 0) == 0 then return "(no results)" end
+    local out = {}
+    for k = 1, v.n do out[#out + 1] = tools.dump(v[k], ctx.max) end
+    return table.concat(out, "\n")
+  end
   local addr, err = tools.resolve(input.address)
   if not addr then return err, true end
   local args = {}
