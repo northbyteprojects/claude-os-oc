@@ -149,8 +149,8 @@ function S.settingsRows()
     { label = "Auto-allow get*/is*/list* calls", show = onoff("auto_read_calls"), act = function() st.auto_read_calls = not st.auto_read_calls; save() end,
       hint = "Component methods whose names start with get, is, has, list, count or can run without asking." },
     { label = "History budget (KB)", show = function()
-        return (tonumber(st.history_kb) or 0) <= 0 and ("auto: " .. math.floor(agent.budget(S) / 1024) .. " (a quarter of the RAM)") or tostring(st.history_kb)
-      end, num = { "history_kb", 0, 2048 },
+        return (tonumber(st.history_kb) or 0) <= 0 and ("auto: " .. math.floor(agent.budget(S) / 1024) .. " (a quarter of the RAM, max 3072)") or tostring(st.history_kb)
+      end, num = { "history_kb", 0, 3072 },
       hint = "When a chat's messages exceed this, the oldest turns are dropped (or use /compact). Keep it well under the RAM." },
     { label = "Tool result limit (KB)", show = function() return tostring(st.tool_result_kb) end, num = { "tool_result_kb", 1, 64 },
       hint = "Longer tool output is cut before it is sent." },

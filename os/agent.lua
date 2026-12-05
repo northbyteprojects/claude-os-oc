@@ -79,11 +79,14 @@ end
 -- Keeps the history under the budget (called before a new user turn).
 -- History budget in bytes: the setting, or (0 = auto) a quarter of the RAM. A request needs
 -- the history twice at its peak (the messages plus the request text built from them), plus
--- what the screen shows, so a quarter leaves room. 2 MB -> 512 KB, 4 MB -> 1 MB.
+-- what the screen shows, so a quarter leaves room. 2 MB -> 512 KB, 4 MB -> 1 MB. Capped at
+-- 3 MB: the models' context window is about 1 million tokens (~3.5-4 MB of text), so more
+-- would only fail (a 64 MB machine with Computronics' Magical Memory reaches the cap).
+agent.MAX_HISTORY_KB = 3072
 function agent.budget(S)
   local kb = tonumber(S.settings.history_kb) or 0
   if kb <= 0 then kb = math.max(64, math.floor(computer.totalMemory() * 0.25 / 1024)) end
-  return kb * 1024
+  return math.min(kb, agent.MAX_HISTORY_KB) * 1024
 end
 
 function agent.trim(S, conv)

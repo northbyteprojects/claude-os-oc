@@ -134,10 +134,15 @@ the case. From the mod's manual and slot data:
 - **Server (Tier 3)**: Assembler, 960 EU/t (EV), from a Computer Case (Tier 3), 2 Microchip
   (Tier 3), **an IV circuit** and 2 Memory (Tier 3.5), so an IV-tier step.
 - **Component Bus (Tier 3)**: Circuit Assembler, 480 EU/t; 16 more components each.
+- **Magical Memory (Creative)** (Computronics) is the one way past 4 MB: its driver reports
+  infinite size, so OpenComputers caps the machine at `computer.lua.maxTotalRam`, **64 MB** in the
+  GTNH config. It is a very late item: Avaritia Extreme Crafting with Neutronium Plates, 26x
+  Memory (Tier 3.5), UEV circuits, Piko Power ICs, Infinity Ingots, Salis Mundus, 2x APU (Tier 3),
+  an Extremely Primordial Pearl and Fluxed Electrum Wire (UEV tier).
 - **Creative ("tier 4") server**: craftable in GTNH by Avaritia Extreme Crafting (per NEI: LuV,
   IV and UV circuits plus server parts, so a UV-tier item; not in the recipe dump this guide was
-  checked against). It has the **same 4 RAM slots**, and Tier 3.5 is the largest RAM, so it gives
-  **no more memory** than the Tier 3 server; it adds card slots (4 x tier 3).
+  checked against). It has the **same 4 RAM slots**, so it gives **no more memory** than the
+  Tier 3 server; it adds card slots (4 x tier 3).
 
 Build it:
 
@@ -158,7 +163,8 @@ Build it:
 5. Turn the server on (from the rack's GUI or the server's own GUI).
 
 With 4 MB the history budget is about **1 MB** (auto: a quarter of the RAM), roughly eight
-times the old default; see "How much Claude remembers" in section 6.
+times the old default; with Magical Memory it reaches the 3 MB cap (about as much as Claude's
+1-million-token context window can use). See "How much Claude remembers" in section 6.
 
 ### Worker computers (effectively unlimited machines)
 
@@ -208,7 +214,9 @@ use its internet card, network card, computer or EEPROM writes.
 text that the internet card sends in one piece, from the one machine it sits in, so the whole
 conversation has to fit in that machine's RAM (and the API only accepts the encrypted
 connection the card makes, so it cannot be streamed from several machines). The largest context
-therefore comes from the main computer's RAM: a Tier 3 server with 4 x Memory (Tier 3.5).
+therefore comes from the main computer's RAM: 4 MB with a Tier 3 server and 4 x Memory (Tier 3.5),
+or up to 64 MB with Computronics' Magical Memory (endgame), of which Claude OS uses up to 3 MB
+for history because that is about what Claude's context window holds.
 Auto-compact keeps the important parts when a chat outgrows it.
 
 **Terminal Server + Remote Terminal** (optional): a virtual screen and keyboard in a handheld
@@ -328,7 +336,10 @@ on, a request the model declines on policy grounds is retried by the API on a fa
 
 **How much Claude remembers.** Claude only sees what the computer sends with each message, so
 a chat is kept under the **History budget** (settings, F2; "auto" = a quarter of the RAM:
-512 KB on 2 MB, about 1 MB on a 4 MB server). The OS itself needs about 250 KB. With
+512 KB on 2 MB, about 1 MB on a 4 MB server, at most 3 MB, which is roughly Claude's whole
+1-million-token context window). The OS itself needs about 250 KB. Big histories cost more per
+message: prompt caching makes the repeated part cheap (cache reads), but a 3 MB history is
+around 750,000 tokens per request. With
 **Auto-compact** on (default), a chat that nears the budget is summarized by Claude and the
 history is replaced by that summary; this also happens in the middle of a long tool session,
 after which Claude carries on. The full old turns are kept in an archive file beside the chat
