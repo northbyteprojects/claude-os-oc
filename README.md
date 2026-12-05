@@ -108,6 +108,38 @@ All requests go out **from the server**, with the server's IP address.
 5. For machines: an **Adapter** touching each machine you want Claude to read, connected to the
    computer by cable (section 7).
 
+### Component limit, and the rack server alternative
+
+A computer can only talk to a limited number of components at once: **16 with a tier 3 CPU**
+(`cpuComponentCount`). Screen, keyboard, GPU, internet card, data card, EEPROM, each drive, a
+disk drive and a chat box already use about 12, and **every Adapter is one more**. Remove what
+you no longer need (the disk drive and a spare hard disk after installing) to make room.
+
+For more machines or more memory, use a **Server (Tier 3)** in a **Rack** instead of the case.
+Claude OS runs on it unchanged (it is the same kind of computer). From the mod's manual and
+slot data:
+
+| | Computer Case (Tier 3) | Server (Tier 3) |
+| --- | --- | --- |
+| RAM | 2 slots (2 MB with tier 3.5) | **4 slots (4 MB)** |
+| Components | 16 (CPU) | 16 + up to **3 Component Bus (Tier 3)** x 16 = 64 |
+| Cards | 1 tier 3 + 2 tier 2 | 2 tier 3 + 2 tier 2 |
+| Hard disks | 2 + floppy slot | 4 (floppies via a Mountable Disk Drive in the rack) |
+
+- **Rack**: holds up to 4 mountables (servers, Terminal Servers, Mountable Disk Drives) and
+  powers them (it is also a power distributor). Assembler, 240 EU/t: Relay, Power Distributor,
+  Wireless Network Card (Tier 2), circuit boards, aluminium rotors and casings, steel bars.
+- **Server (Tier 3)**: Assembler, 960 EU/t (EV), from a Computer Case (Tier 3), 2 Microchip
+  (Tier 3), **an IV circuit** and 2 Memory (Tier 3.5), so an IV-tier step.
+- **Component Bus (Tier 3)**: Circuit Assembler, 480 EU/t; 16 more components each.
+- Put the server in the rack, then open the server (right-click its spot on the rack's front)
+  and fill it like the case: CPU, RAM, hard disk, EEPROM, GPU (tier 3 slot), internet and data
+  card (tier 2 slots), component buses. Screen, keyboard, cables to Adapters and the chat box
+  connect to the rack's sides; in the **rack's GUI**, connect the server to the bus of each side
+  it should use (thick lines = full component access). Power the rack, not the server.
+- **Terminal Server + Remote Terminal** (optional): a virtual screen and keyboard in a handheld
+  terminal, so you can use Claude OS away from the wall. 2 / 4 / 8 terminals per server tier.
+
 ## 4. Install
 
 The files are in [`os/`](os/): `init.lua` (the OS kernel), modules (`app`, `agent`, `api`,
