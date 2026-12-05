@@ -134,6 +134,10 @@ the case. From the mod's manual and slot data:
 - **Server (Tier 3)**: Assembler, 960 EU/t (EV), from a Computer Case (Tier 3), 2 Microchip
   (Tier 3), **an IV circuit** and 2 Memory (Tier 3.5), so an IV-tier step.
 - **Component Bus (Tier 3)**: Circuit Assembler, 480 EU/t; 16 more components each.
+- **Creative ("tier 4") server**: craftable in GTNH by Avaritia Extreme Crafting (per NEI: LuV,
+  IV and UV circuits plus server parts, so a UV-tier item; not in the recipe dump this guide was
+  checked against). It has the **same 4 RAM slots**, and Tier 3.5 is the largest RAM, so it gives
+  **no more memory** than the Tier 3 server; it adds card slots (4 x tier 3).
 
 Build it:
 
