@@ -11,7 +11,7 @@ agent.lua 20593
 ui.lua 22177
 setup.lua 13967
 app.lua 28583
-init.lua 21395
+init.lua 21413
 bios.lua 3798
 worker.lua 3443
 claude-install.lua 6083

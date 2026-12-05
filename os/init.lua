@@ -296,7 +296,7 @@ local function public(line)
 end
 function scrub(line)
   line = line:gsub("[^\32-\126]", "")
-  line = line:gsub("%a+_%w%w%w%w%w%w+", "#id")              -- req_..., msg_..., toolu_...
+  line = line:gsub("%a+_01%w+", "#id") -- Anthropic ids: msg_01..., toolu_01..., req_011... (not tool names)
   line = line:gsub("%x%x%x%x%x%x%x%x[%x%-]*", "#")           -- UUIDs, addresses, hashes
   line = line:gsub("\"[^\"]*\"", "\"?\""):gsub("'[^']*'", function(q)
     return #q <= 26 and q:match("^'[%a_][%w_%.]*'$") and q or "'?'" -- keep code identifiers
