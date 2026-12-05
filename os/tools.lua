@@ -605,6 +605,11 @@ function tools.run(name, input, ctx)
   if not f then return "unknown tool " .. tostring(name), true end
   ctx.max = math.floor((ctx.settings.tool_result_kb or 8) * 1024)
   local ok, text, isErr = pcall(f, input, ctx)
+  if name == "run_lua" or name == "call_component" then
+    -- the code may have changed the GPU's active buffer, colours, palette or resolution
+    local gfx = require("gfx")
+    if gfx.repair() == "resized" then kernel.fitScreen(ctx.settings.fit_screen); gfx.init() end
+  end
   if not ok then return "tool failed: " .. tostring(text), true end
   text = tostring(text)
   if #text > ctx.max + 200 then text = text:sub(1, ctx.max) .. "\n...(cut to " .. ctx.max .. " B)" end

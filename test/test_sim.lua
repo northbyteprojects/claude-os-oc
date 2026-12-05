@@ -242,6 +242,15 @@ do
   out, err = lua('local p = component.proxy("' .. machineAddr .. '"); return p.getSensorInformation()[2]')
   T.ok(not err and out:find("1000 EU", 1, true), "run_lua: machine proxy still works: " .. out)
   T.ok(#sim.requests == 0 or not sim.requests[#sim.requests].url:find("example.com", 1, true), "no request went out")
+  -- run_lua that fails after switching the GPU to its own buffer (as happened in game): the OS
+  -- must get its buffer back, or the screen freezes on the last frame
+  local gpuA = component.list("gpu")()
+  local before = component.invoke(gpuA, "getActiveBuffer")
+  out, err = lua('local g = component.proxy(component.list("gpu")()); local b = g.allocateBuffer(20, 5); g.setActiveBuffer(b); g.setForeground(1); error("invalid palette index")')
+  T.ok(err and out:find("invalid palette index", 1, true), "run_lua: the failing GPU test reports its error")
+  local bl = component.invoke(gpuA, "buffers")
+  T.ok(component.invoke(gpuA, "getActiveBuffer") == before and #bl == 1 and bl[1] == before,
+    "after run_lua the OS buffer is active again and the leaked buffer is freed")
   -- other drives: / shows mnt/, /mnt lists the drive, the drive's files are readable
   local root = tools.run("list_files", { path = "/" }, ctx)
   T.ok(root:find("mnt/", 1, true) ~= nil, "list / shows mnt/: " .. root)

@@ -188,6 +188,7 @@ function gpu.setActiveBuffer(i) active = i; return i end
 function gpu.getActiveBuffer() return active end
 function gpu.freeBuffer(i) bufs[i] = nil; if active == i then active = 0 end; return true end
 function gpu.freeAllBuffers() bufs = {}; active = 0 end
+function gpu.buffers() local t = {}; for i in pairs(bufs) do t[#t + 1] = i end; table.sort(t); return t end
 function gpu.totalMemory() return 160 * 50 * 3 end
 function gpu.bitblt(dst, col, row, w, h, src, fc, fr)
   local d = dst == 0 and screen or bufs[dst]

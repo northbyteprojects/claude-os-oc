@@ -132,6 +132,30 @@ function gfx.present(partial)
 end
 function gfx.full() prev = {} end
 
+-- After code Claude OS does not control has used the GPU (Claude's run_lua or call_component):
+-- free the video buffers it left behind, make ours active again, put the palette back and
+-- forget cached colours, so drawing reaches the screen again. (A run_lua that failed after
+-- setActiveBuffer left the screen frozen on the last frame.) Returns "resized" when the
+-- resolution changed: the caller re-fits the screen and calls gfx.init().
+function gfx.repair()
+  if not gpu then return end
+  local ok, list = pcall(inv, gpu, "buffers")
+  local have = false
+  if ok and type(list) == "table" then
+    for _, b in ipairs(list) do
+      if b == buf then have = true elseif b ~= 0 then pcall(inv, gpu, "freeBuffer", b) end
+    end
+  end
+  local w, h = inv(gpu, "getResolution")
+  if w ~= W or h ~= H or (buf and ok and not have) then return "resized" end
+  if gfx.depth and gfx.depth > 1 then
+    pcall(inv, gpu, "setActiveBuffer", 0); palette()
+  end
+  if buf then pcall(inv, gpu, "setActiveBuffer", buf); if gfx.depth and gfx.depth > 1 then palette() end end
+  cfg, cbg = nil, nil
+  sig, prev = {}, {}
+end
+
 -- Draw straight on the screen (used before the app owns the screen, e.g. crash/setup).
 function gfx.direct(on)
   if buf then inv(gpu, "setActiveBuffer", on and 0 or buf); cfg, cbg = nil, nil end
