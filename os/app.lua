@@ -269,6 +269,7 @@ local function cmd(line)
   elseif name == "clear-tasks" then conv.tasks = {}
   elseif name == "key" then setup.keyScreen(S)
   elseif name == "flash" then setup.flash(S)
+  elseif name == "run" then S.runProgram(arg)
   elseif name == "workers" then S.scanWorkers(true)
   elseif name == "worker-flash" then setup.workerFlash(S)
   elseif name == "update" then S.update()
@@ -296,7 +297,7 @@ local function cmd(line)
   S.dirty = true
 end
 
-local COMMANDS = { "/new", "/compact", "/model ", "/effort ", "/mode ", "/rename ", "/cost", "/clear-tasks", "/key",
+local COMMANDS = { "/run ", "/new", "/compact", "/model ", "/effort ", "/mode ", "/rename ", "/cost", "/clear-tasks", "/key",
   "/flash", "/workers", "/worker-flash", "/update", "/log", "/lock", "/unlock", "/reboot", "/system ", "/help" }
 
 local function submit()
@@ -379,6 +380,77 @@ function S.installDrop(install)
   else
     S.shutdown(true)
   end
+end
+
+-------------------------------------------------------------------- /run
+-- Runs a Lua program full-screen; Claude OS comes back when it returns, errors, or the user
+-- presses Ctrl+Alt+C. Programs get the plain OpenComputers API (component, computer with
+-- pullSignal, unicode) plus a little OpenOS compatibility: require("component" | "computer" |
+-- "event"), event.pull([timeout], [name]) and os.sleep(seconds). No shell, term or io.
+local INTERRUPT = {}
+function S.runProgram(path)
+  if S.busy then return S.flashMsg("Claude is still working (Esc to interrupt)") end
+  if not path or path == "" then return S.flashMsg("Usage: /run <path to a .lua file>", gfx.c.red) end
+  if path:sub(1, 1) ~= "/" then path = "/home/" .. path end
+  path = fs.canonical(path)
+  local src, err = fs.read(path)
+  if not src then return S.flashMsg("Cannot read " .. path .. ": " .. tostring(err), gfx.c.red) end
+  local held = {}
+  local function pull(timeout)
+    local sig = table.pack(computer.pullSignal(timeout))
+    if sig[1] == "key_down" or sig[1] == "key_up" then
+      local code = sig[4]
+      if code == 29 or code == 157 then held.ctrl = sig[1] == "key_down" end
+      if code == 56 or code == 184 then held.alt = sig[1] == "key_down" end
+      if sig[1] == "key_down" and code == 46 and held.ctrl and held.alt then error(INTERRUPT, 0) end
+    end
+    return table.unpack(sig, 1, sig.n)
+  end
+  local comp = setmetatable({ pullSignal = pull }, { __index = computer })
+  local function sleep(t)
+    local deadline = computer.uptime() + (tonumber(t) or 0)
+    repeat pull(math.max(0, deadline - computer.uptime())) until computer.uptime() >= deadline
+  end
+  local event = { pull = function(...)
+    local a = table.pack(...)
+    local timeout, name = nil, a[1]
+    if type(a[1]) == "number" then timeout, name = a[1], a[2] end
+    local deadline = timeout and computer.uptime() + timeout
+    repeat
+      local sig = table.pack(pull(deadline and math.max(0, deadline - computer.uptime()) or nil))
+      if sig.n > 0 and (not name or sig[1] == name) then return table.unpack(sig, 1, sig.n) end
+    until deadline and computer.uptime() >= deadline
+  end }
+  local env = setmetatable({ computer = comp, os = setmetatable({ sleep = sleep }, { __index = os }) }, { __index = _G })
+  env._G = env
+  env.require = function(n)
+    if n == "component" then return component elseif n == "computer" then return comp
+    elseif n == "event" then return event end
+    error("module '" .. tostring(n) .. "' is not available in Claude OS programs", 2)
+  end
+  local f, lerr = load(src, "=" .. path, "t", env)
+  if not f then
+    agent.note(S, S.conv, "Could not start " .. path .. ": " .. tostring(lerr), "error")
+    S.dirty = true
+    return
+  end
+  kernel.log("I", "run " .. path)
+  gfx.direct(true) -- the program draws on the screen itself
+  pcall(component.invoke, kernel.gpu, "setBackground", 0x000000)
+  pcall(component.invoke, kernel.gpu, "setForeground", 0xFFFFFF)
+  pcall(component.invoke, kernel.gpu, "fill", 1, 1, gfx.W, gfx.H, " ")
+  local ok, e = xpcall(f, debug.traceback)
+  kernel.yield() -- in case the machine stopped the program for running too long
+  gfx.init()     -- restores the palette, resolution and video buffer
+  gfx.full()
+  S.mods = {}
+  if not ok and e ~= INTERRUPT then
+    kernel.log("W", "run failed " .. path .. ": " .. tostring(e):sub(1, 200))
+    agent.note(S, S.conv, path .. " stopped with an error:\n" .. tostring(e), "error")
+  else
+    S.flashMsg(e == INTERRUPT and "Program stopped (Ctrl+Alt+C)" or "Program ended", gfx.c.green)
+  end
+  S.dirty = true
 end
 
 -------------------------------------------------------------------- workers

@@ -397,13 +397,32 @@ do
     if sim.sees("The API key is encrypted") and not st.unlock then st.unlock = true; sim.paste("pw"); sim.type("\r"); return end
     if sim.sees("How can I help?") and sim.sees("1 worker") and not st.sent then st.sent = true; sim.type("check the worker machines\r"); return end
     if sim.sees("Permission") and not st.allowed then st.allowed = true; sim.type("y"); return end
-    if sim.sees("Worker machines read.") and not sim.sees("Esc to interrupt") and not st.done then st.done = true; sim.type("/reboot\r"); return end
+    if sim.sees("Worker machines read.") and not sim.sees("Esc to interrupt") and not st.run1 then st.run1 = true; sim.type("/run prog.lua\r"); return end
+    if st.run1 and sim.sees("HELLO PROG") and not st.q then st.q = true; sim.type("q"); return end
+    if st.q and sim.sees("Program ended") and not st.run2 then st.run2 = true; sim.type("/run /home/loop.lua\r"); return end
+    if st.run2 and sim.sees("LOOPING") and not st.stop then st.stop = true; sim.key(46, 3, { 29, 56 }); return end
+    if st.stop and sim.sees("Program stopped (Ctrl+Alt+C)") and not st.done then st.done = true; sim.type("/reboot\r"); return end
   end
+  host.write(ROOT .. "/hdd/home/prog.lua", [==[
+local event = require("event")
+local gpu = component.proxy(component.list("gpu")())
+gpu.set(5, 5, "HELLO PROG")
+while true do
+  local ev, _, ch = event.pull("key_down")
+  if ch == string.byte("q") then return end
+end
+]==])
+  host.write(ROOT .. "/hdd/home/loop.lua", [==[
+local gpu = component.proxy(component.list("gpu")())
+local n = 0
+while true do n = n + 1; gpu.set(5, 5, "LOOPING " .. n); os.sleep(0.05) end
+]==])
   local r3 = sim.boot()
   local screen3 = sim.screenText()
   T.eq(r3, "reboot", "third boot ends with /reboot")
   if r3 ~= "reboot" then print(screen3) end
   T.ok(st.sent, "worker found at boot (top bar shows 1 worker)")
+  T.ok(st.q and st.stop and st.done, "/run: program shown, ended with q; looping program stopped with Ctrl+Alt+C; back in Claude OS")
   local all = {}
   for _, pp in ipairs(posts) do all[#all + 1] = pp.body end
   all = table.concat(all, "\n")

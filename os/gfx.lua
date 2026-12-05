@@ -40,6 +40,7 @@ function gfx.init()
   local depth = inv(gpu, "getDepth")
   gfx.depth = depth
   if depth > 1 then palette() end
+  if buf then pcall(inv, gpu, "freeBuffer", buf) end
   buf = nil
   local ok, idx = pcall(inv, gpu, "allocateBuffer", W, H)
   if ok and type(idx) == "number" then

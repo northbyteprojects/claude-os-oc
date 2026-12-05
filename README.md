@@ -318,7 +318,7 @@ Type and press **Enter**. Shift+Enter (or Ctrl+J) makes a new line. Esc interrup
 Click a tool line or a thinking line to expand it. Click a chat in the sidebar to open it;
 right-click to delete it.
 
-**Commands**: `/new`, `/compact` (replace the history with a summary), `/model <name>`,
+**Commands**: `/run <file.lua>` (run a program full-screen, see below), `/new`, `/compact` (replace the history with a summary), `/model <name>`,
 `/effort <low|medium|high|xhigh|max>`, `/mode <default|accept|plan|bypass>`, `/rename <title>`,
 `/cost`, `/clear-tasks`, `/key`, `/flash`, `/update`, `/log`, `/lock` (only you can use the computer),
 `/unlock`, `/workers` (find worker computers), `/worker-flash` (make a worker EEPROM), `/system <text>`,
@@ -346,6 +346,13 @@ after which Claude carries on. The full old turns are kept in an archive file be
 (`/claude/data/chats/<id>.archive`). With auto-compact off, the oldest turns are dropped instead.
 `/compact` does it on demand. For things that must survive across chats, ask Claude to keep
 notes in a file such as `/home/notes.md`.
+
+**Running programs.** There is no shell: `/run /mnt/4f3/pong.lua` (or a path under `/home`) runs a Lua
+program full-screen, and Claude OS comes back when it ends. **Ctrl+Alt+C** stops any program.
+Programs get the plain OpenComputers API (`component`, `computer.pullSignal` for keys and touch,
+`unicode`) plus `require("component" | "computer" | "event")`, `event.pull` and `os.sleep`; there is
+no `term`, `io` or `print`, so they draw with the GPU. Claude knows this in new chats, so you can
+ask it to write a game or a monitoring screen and then `/run` it.
 
 **Dropping files.** Drag files from your PC onto the open screen: they are saved in `/home`
 (with their folder), where Claude can read them. Claude OS files are offered as an update.
