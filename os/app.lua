@@ -280,6 +280,8 @@ local function cmd(line)
   elseif name == "key" then setup.keyScreen(S)
   elseif name == "flash" then setup.flash(S)
   elseif name == "run" then S.runProgram(arg)
+  elseif name == "clone" then S.clone(arg)
+  elseif name == "flash-spare" then setup.spareBios(S)
   elseif name == "workers" then S.scanWorkers(true)
   elseif name == "worker-flash" then setup.workerFlash(S)
   elseif name == "update" then S.update()
@@ -307,7 +309,7 @@ local function cmd(line)
   S.dirty = true
 end
 
-local COMMANDS = { "/run ", "/new", "/compact", "/model ", "/effort ", "/mode ", "/rename ", "/cost", "/clear-tasks", "/key",
+local COMMANDS = { "/run ", "/clone ", "/flash-spare", "/new", "/compact", "/model ", "/effort ", "/mode ", "/rename ", "/cost", "/clear-tasks", "/key",
   "/flash", "/workers", "/worker-flash", "/update", "/log", "/lock", "/unlock", "/reboot", "/system ", "/help" }
 
 local function submit()
@@ -392,6 +394,52 @@ function S.installDrop(install)
   end
 end
 
+-------------------------------------------------------------------- /clone
+-- Copies Claude OS onto another drive (a fresh hard disk in this computer, then moved to a new
+-- one): /init.lua and /claude/*.lua. "/clone <drive> data" also copies /claude/data (key,
+-- settings, chats), so the new computer starts without setup (an encrypted key still needs its
+-- passphrase and a tier 2+ Data Card there).
+function S.clone(arg)
+  local target, withData = arg:match("^(%S+)%s*(%S*)$")
+  if not target then return S.flashMsg("Usage: /clone /mnt/<drive> [data]", gfx.c.red) end
+  target = fs.canonical(target)
+  local addr = fs.resolve(target)
+  if addr == fs.resolve("/") then return S.flashMsg("That is the boot drive; pick another drive under /mnt/", gfx.c.red) end
+  local info = fs.info(target)
+  if info.readOnly then return S.flashMsg("That drive is read-only", gfx.c.red) end
+  local files = { { "/init.lua", "/init.lua" } }
+  for _, n in ipairs(fs.list("/claude") or {}) do
+    if n:sub(-4) == ".lua" or n == "manifest.txt" then files[#files + 1] = { "/claude/" .. n, "/claude/" .. n } end
+  end
+  if withData == "data" then
+    local function walk(dir)
+      for _, n in ipairs(fs.list(dir) or {}) do
+        if n:sub(-1) == "/" then walk(dir .. "/" .. n:sub(1, -2))
+        elseif not n:match("%.new$") then files[#files + 1] = { dir .. "/" .. n, dir .. "/" .. n } end
+      end
+    end
+    walk("/claude/data")
+  end
+  local bytes = 0
+  for _, f in ipairs(files) do
+    local data = fs.read(f[1])
+    if data then
+      local ok, err = fs.write(target .. f[2], data)
+      if not ok then
+        kernel.log("W", "clone failed at " .. f[1] .. ": " .. tostring(err))
+        return S.flashMsg("Clone failed at " .. f[1] .. ": " .. tostring(err), gfx.c.red)
+      end
+      bytes = bytes + #data
+    end
+    kernel.yield()
+  end
+  pcall(component.invoke, addr, "setLabel", "Claude OS")
+  kernel.log("I", "clone files=" .. #files .. " bytes=" .. bytes .. " data=" .. tostring(withData == "data"))
+  agent.note(S, S.conv, string.format("Copied Claude OS to %s (%d files, %d KB%s). Put that drive in the new computer with a Claude BIOS EEPROM (/flash-spare makes one).",
+    target, #files, math.floor(bytes / 1024), withData == "data" and ", with your key, settings and chats" or ""))
+  S.dirty = true
+end
+
 -------------------------------------------------------------------- /run
 -- Runs a Lua program full-screen; Claude OS comes back when it returns, errors, or the user
 -- presses Ctrl+Alt+C. Programs get the plain OpenComputers API (component, computer with
@@ -431,12 +479,39 @@ function S.runProgram(path)
       if sig.n > 0 and (not name or sig[1] == name) then return table.unpack(sig, 1, sig.n) end
     until deadline and computer.uptime() >= deadline
   end }
-  local env = setmetatable({ computer = comp, os = setmetatable({ sleep = sleep }, { __index = os }) }, { __index = _G })
+  local env = setmetatable({ computer = comp, os = setmetatable({ sleep = sleep }, { __index = os }), fs = fs },
+    { __index = _G })
   env._G = env
+  local dir = fs.parent(path)
+  local function find(rel) -- a path relative to the program's folder, or absolute
+    if rel:sub(1, 1) == "/" then return fs.canonical(rel) end
+    return fs.canonical(dir .. "/" .. rel)
+  end
+  env.loadfile = function(p) local s, e = fs.read(find(p)); if not s then return nil, e end; return load(s, "=" .. find(p), "t", env) end
+  env.dofile = function(p) local f, e = env.loadfile(p); if not f then error(e, 2) end; return f() end
+  -- require: built-ins, then <name>.lua (dots = folders) in the program's folder, its lib/,
+  -- /home/lib and lib/ on every drive (so a big program can spread over several Raids)
+  local loaded = {}
   env.require = function(n)
     if n == "component" then return component elseif n == "computer" then return comp
-    elseif n == "event" then return event end
-    error("module '" .. tostring(n) .. "' is not available in Claude OS programs", 2)
+    elseif n == "event" then return event elseif n == "filesystem" then return fs end
+    if loaded[n] ~= nil then return loaded[n] end
+    local rel = tostring(n):gsub("%.", "/") .. ".lua"
+    local tries = { dir .. "/" .. rel, dir .. "/lib/" .. rel, "/home/lib/" .. rel }
+    for _, m in ipairs(fs.mounts()) do tries[#tries + 1] = m.path .. "lib/" .. rel end
+    for _, p in ipairs(tries) do
+      p = fs.canonical(p)
+      local s = fs.exists(p) and fs.read(p)
+      if s then
+        local f, e = load(s, "=" .. p, "t", env)
+        if not f then error(e, 2) end
+        local v = f(n)
+        if v == nil then v = true end
+        loaded[n] = v
+        return v
+      end
+    end
+    error("module '" .. tostring(n) .. "' not found (looked in the program's folder, its lib/, /home/lib and lib/ on every drive)", 2)
   end
   local f, lerr = load(src, "=" .. path, "t", env)
   if not f then

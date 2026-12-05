@@ -166,6 +166,43 @@ With 4 MB the history budget is about **1 MB** (auto: a quarter of the RAM), rou
 times the old default; with Magical Memory it reaches the 3 MB cap (about as much as Claude's
 1-million-token context window can use). See "How much Claude remembers" in section 6.
 
+### Endgame server (the best parts)
+
+| Part | Why |
+| --- | --- |
+| **Server (Tier 4)** (Space Assembler UV, or Extreme Crafting) | 4 tier 3 card slots |
+| **APU (Tier 3)** (Space Assembler UV, or Extreme Crafting) | CPU and tier 3 GPU in one (160x50), **1024 components**, frees a card slot |
+| **Magical Memory (Creative)** (Computronics, Extreme Crafting) | one stick gives **64 MB** (OpenComputers' `maxTotalRam`); it fits any memory slot |
+| **Internet Card**, **Data Card (Tier 2 or 3)**, **Network Card** | the cards Claude OS uses; one card slot stays free |
+| **Hard disks + Raids** | storage, below |
+
+**Storage.** The largest drive in the pack is the Tier 3 hard disk (4 MB); a **Raid** joins three
+into one 12 MB drive. Each Raid is its own drive (`/mnt/<id>/` in Claude OS), so about 128 MB
+is **eleven Raids** (132 MB), one component each (no problem with 1024). Raids wipe disks when
+they are put in, so use fresh ones. Cassette tapes hold 4096 bytes per second of length: the
+128-minute tape is about 30 MB, as raw bytes (not files). Raising the last entry of
+`tapeLengths` in `config/computronics.cfg` to 546 gives a 128 MB tape, but Claude OS cannot keep
+files on tapes.
+
+**Setting it up from the computer you already have:**
+1. Put a **fresh hard disk** in your current computer's second slot. Type
+   `/clone /mnt/<its id> data`: it copies Claude OS **and** your key, settings and chats (leave
+   out `data` for a clean start with the setup screens).
+2. Type `/flash-spare`: take the Claude BIOS EEPROM out, put a fresh EEPROM in, and it becomes
+   a Claude BIOS too; put your own back.
+3. Build the rack, put in the Tier 4 server, and fill it: the APU, Magical Memory, the cloned
+   disk, the new EEPROM, the cards. Cable the screen, keyboard and Raids to a rack side and draw
+   thick lines to the server in the rack's GUI. Power the rack (a Rack Capacitor helps).
+4. Start it. The history budget becomes 3 MB (the cap: about Claude's whole context window), and
+   a 64 MB machine runs very large programs.
+
+**Large programs.** `/run` loads the whole program into memory, so with 64 MB programs of many MB
+work. A program can be split into modules: `require("name")` finds `name.lua` in the program's
+folder, its `lib/`, `/home/lib`, or `lib/` on any drive (so modules can live on different
+Raids), `dofile`/`loadfile` take paths relative to the program, and `fs` reads and writes every
+drive. For Claude to write big programs, raise "Max tokens per reply" (up to 128000), since one
+file is written in one reply.
+
 ### Worker computers (effectively unlimited machines)
 
 A worker is a cheap computer that lends its components (Adapters, i.e. machines) to Claude OS
@@ -336,7 +373,7 @@ right-click to delete it.
 
 **Commands**: `/run <file.lua>` (run a program full-screen, see below), `/new`, `/compact` (replace the history with a summary), `/model <name>`,
 `/effort <low|medium|high|xhigh|max>`, `/mode <default|accept|plan|bypass>`, `/rename <title>`,
-`/cost`, `/clear-tasks`, `/key`, `/flash`, `/update`, `/log`, `/lock` (only you can use the computer),
+`/cost`, `/clear-tasks`, `/key`, `/flash`, `/flash-spare` (Claude BIOS onto a spare EEPROM), `/clone <drive> [data]` (copy Claude OS to another drive), `/update`, `/log`, `/lock` (only you can use the computer),
 `/unlock`, `/workers` (find worker computers), `/worker-flash` (make a worker EEPROM), `/system <text>`,
 `/reboot`, `/help`.
 

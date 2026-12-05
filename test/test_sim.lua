@@ -328,7 +328,7 @@ do
   st3.history_kb, st3.auto_compact, st3.log_upload, st3.credit_usd, st3.credit_spent = 2, true, "off", 100, 0
   host.write(setPath, json.encode(st3))
   posts = {}
-  sim.setup({ root = ROOT, eeprom = savedEeprom, modem = true, machines = {} })
+  sim.setup({ root = ROOT, eeprom = savedEeprom, modem = true, drive2 = true, machines = {} })
   sim.eepromData = sim.hddAddr
   local fw = host.read("os/worker.lua")
   local at = fw:find("@TOKEN@", 1, true)
@@ -401,7 +401,12 @@ do
     if st.run1 and sim.sees("HELLO PROG") and not st.q then st.q = true; sim.type("q"); return end
     if st.q and sim.sees("Program ended") and not st.run2 then st.run2 = true; sim.type("/run /home/loop.lua\r"); return end
     if st.run2 and sim.sees("LOOPING") and not st.stop then st.stop = true; sim.key(46, 3, { 29, 56 }); return end
-    if st.stop and sim.sees("Program stopped (Ctrl+Alt+C)") and not st.done then st.done = true; sim.type("/reboot\r"); return end
+    if st.stop and sim.sees("Program stopped (Ctrl+Alt+C)") and not st.big then st.big = true; sim.type("/run /home/big/main.lua\r"); return end
+    if st.big and sim.sees("MODULE OK 42 true") and not st.bigq then st.bigq = true; sim.type("q"); return end
+    if st.bigq and sim.sees("Program ended") and not st.clone then
+      st.clone = true; sim.type("/clone /mnt/" .. sim.drive2Addr:sub(1, 3) .. " data\r"); return
+    end
+    if st.clone and sim.sees("Copied Claude OS to") and not st.done then st.done = true; sim.type("/reboot\r"); return end
   end
   host.write(ROOT .. "/hdd/home/prog.lua", [==[
 local event = require("event")
@@ -412,6 +417,18 @@ while true do
   if ch == string.byte("q") then return end
 end
 ]==])
+  host.write(ROOT .. "/hdd/home/big/main.lua", [==[
+local util = require("util")            -- from this program's lib/ folder
+local data = dofile("data.lua")         -- relative to the program
+local gpu = component.proxy(component.list("gpu")())
+gpu.set(5, 5, "MODULE OK " .. util.double(data.n) .. " " .. tostring(fs.exists("/home/big/main.lua")))
+while true do
+  local ev, _, ch = require("event").pull("key_down")
+  if ch == string.byte("q") then return end
+end
+]==])
+  host.write(ROOT .. "/hdd/home/big/lib/util.lua", "return { double = function(x) return x * 2 end }")
+  host.write(ROOT .. "/hdd/home/big/data.lua", "return { n = 21 }")
   host.write(ROOT .. "/hdd/home/loop.lua", [==[
 local gpu = component.proxy(component.list("gpu")())
 local n = 0
@@ -426,6 +443,14 @@ while true do n = n + 1; gpu.set(5, 5, "LOOPING " .. n); os.sleep(0.05) end
   T.ok((st3b.credit_spent or 0) > 0, "credit estimate counts this computer's spending (" .. tostring(st3b.credit_spent) .. ")")
   T.ok(screen3:find("credit ~$99.", 1, true) ~= nil, "top bar shows the credit estimate")
   T.ok(st.q and st.stop and st.done, "/run: program shown, ended with q; looping program stopped with Ctrl+Alt+C; back in Claude OS")
+  T.ok(st.bigq, "/run: a program with a lib/ module, dofile and fs works")
+  local D2 = ROOT .. "/drive2"
+  T.eq(host.read(D2 .. "/init.lua"), host.read(ROOT .. "/hdd/init.lua"), "/clone copied init.lua")
+  T.ok(host.exists(D2 .. "/claude/app.lua") and host.exists(D2 .. "/claude/worker.lua") and host.exists(D2 .. "/claude/bios.lua"), "/clone copied the modules")
+  T.ok(host.exists(D2 .. "/claude/data/key.aes") and host.exists(D2 .. "/claude/data/settings.json"), "/clone data copied the key and settings")
+  local nchats = 0
+  for _, n in ipairs(host.list(D2 .. "/claude/data/chats") or {}) do if n:match("%.chat$") then nchats = nchats + 1 end end
+  T.ok(nchats >= 1, "/clone data copied the chats (" .. nchats .. ")")
   local all = {}
   for _, pp in ipairs(posts) do all[#all + 1] = pp.body end
   all = table.concat(all, "\n")
