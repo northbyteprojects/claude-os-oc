@@ -121,6 +121,9 @@ end
 
 local r = sim.boot()
 local screen1 = sim.screenText()
+local g = kernel.loaded.gfx
+print(string.format("bitblt: %d calls, %d cells copied (a full-frame copy each time would be %d)", sim.frames or 0, g.cells, (sim.frames or 0) * 8000))
+T.ok(g.cells < (sim.frames or 0) * 8000 * 0.6, "only changed rows are copied")
 T.eq(r, "reboot", "first boot ends with /reboot")
 if r ~= "reboot" then print(screen1) end
 T.eq(sim.eepromCode, BIOS, "setup flashed our BIOS")

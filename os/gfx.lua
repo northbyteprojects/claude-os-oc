@@ -2,11 +2,20 @@
 -- budget and no power in this OpenComputers build (GraphicsCard.resolveInvokeCosts only
 -- charges index 0, the screen), then copied to the screen in one bitblt. That gives
 -- flicker-free frames. Without VRAM it falls back to drawing on the screen directly.
+-- The copy to the screen costs energy per cell (gpuCopy / 15 each, ~130 for a full 160x50
+-- frame, while a tier 3 case takes in only 20 per tick), so each row's drawing calls are
+-- recorded and only rows that differ from the last frame are copied.
 local gfx = {}
 local inv = component.invoke
 local gpu, buf
 local W, H = 80, 25
 local cfg, cbg
+local sig, prev = {}, {} -- this frame's drawing calls per row, last frame's per row
+local function rec(y, s)
+  local r = sig[y]
+  if not r then r = {}; sig[y] = r end
+  r[#r + 1] = s
+end
 
 -- Theme. The 16 palette slots are set to these colours on the screen and the buffer, so
 -- the 8-bit screen shows them exactly instead of the nearest fixed colour.
@@ -40,6 +49,8 @@ function gfx.init()
   end
   gfx.buffered = buf ~= nil
   cfg, cbg = nil, nil
+  sig, prev = {}, {}
+  gfx.cells = 0
 end
 
 function gfx.fg(c) if c ~= cfg then inv(gpu, "setForeground", c); cfg = c end end
@@ -65,7 +76,10 @@ end
 function gfx.fill(x, y, w, h, bg, ch)
   if w <= 0 or h <= 0 then return end
   if bg then gfx.bg(bg) end
-  inv(gpu, "fill", x, y, w, h, ch or " ")
+  ch = ch or " "
+  inv(gpu, "fill", x, y, w, h, ch)
+  local r = "F" .. x .. "," .. w .. "," .. tostring(cfg) .. "," .. tostring(cbg) .. "," .. ch
+  for yy = math.max(1, y), math.min(H, y + h - 1) do rec(yy, r) end
 end
 
 -- Draws s at x,y clipped to maxw cells (default: to the screen edge). Returns cells used.
@@ -77,6 +91,7 @@ function gfx.text(x, y, s, fg, bg, maxw)
   if fg then gfx.fg(fg) end
   if bg then gfx.bg(bg) end
   inv(gpu, "set", x, y, s)
+  rec(y, x .. "," .. tostring(cfg) .. "," .. tostring(cbg) .. "," .. s)
   return gfx.width(s)
 end
 
@@ -90,12 +105,29 @@ end
 
 function gfx.clear(bg) gfx.fill(1, 1, W, H, bg or gfx.c.bg) end
 
+-- Copies the rows that changed since the last frame to the screen (nearby runs merged, so
+-- a frame is at most a few bitblt calls). gfx.full() forces a full copy next time.
 function gfx.present()
-  if buf then
-    local ok, err = pcall(inv, gpu, "bitblt", 0, 1, 1, W, H, buf, 1, 1)
-    if not ok then kernel.log("bitblt failed:", err) end
+  local cur = sig
+  sig = {}
+  if not buf then return end
+  local runs, y1 = {}, nil
+  for y = 1, H do
+    local r = cur[y] and table.concat(cur[y], "\1") or ""
+    if r ~= prev[y] then
+      prev[y] = r
+      if y1 and y - runs[#runs][2] <= 3 then runs[#runs][2] = y
+      else runs[#runs + 1] = { y, y }; y1 = y end
+    end
+  end
+  for _, run in ipairs(runs) do
+    local h = run[2] - run[1] + 1
+    local ok, err = pcall(inv, gpu, "bitblt", 0, 1, run[1], W, h, buf, 1, run[1])
+    if not ok then kernel.log("W", "bitblt failed: " .. tostring(err)); prev = {} end
+    gfx.cells = (gfx.cells or 0) + W * h
   end
 end
+function gfx.full() prev = {} end
 
 -- Draw straight on the screen (used before the app owns the screen, e.g. crash/setup).
 function gfx.direct(on)
