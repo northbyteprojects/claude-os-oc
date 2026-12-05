@@ -480,6 +480,11 @@ function sim.setup(opts)
   sim.hddAddr = add("filesystem", m, d)
   local tm, td = fsComp(opts.root .. "/tmp", "tmpfs")
   sim.tmpAddr = add("filesystem", tm, td)
+  if opts.drive2 then
+    local dm, dd = fsComp(opts.root .. "/drive2", "spare")
+    sim.drive2Addr = add("filesystem", dm, dd)
+    host.write(opts.root .. "/drive2/readme.txt", "second drive")
+  end
   local im, id = internet()
   sim.netAddr = add("internet", im, id)
   if opts.data ~= false then sim.dataAddr = add("data", datacard()) end

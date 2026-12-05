@@ -211,7 +211,8 @@ local function runTool(S, conv, block, raw, item)
   item.status = isErr and "error" or "ok"
   item.result = #text > 1200 and (text:sub(1, 1200) .. "…") or text
   item.v = (item.v or 0) + 1
-  kernel.log("I", string.format("tool %s %s %dB %.1fs", name, isErr and "err" or "ok", #text, computer.uptime() - t0))
+  kernel.log(isErr and "W" or "I", string.format("tool %s %s %dB %.1fs%s", name, isErr and "err" or "ok", #text,
+    computer.uptime() - t0, isErr and (" " .. text:sub(1, 120)) or ""))
   S.dirty = true
   return text, isErr
 end

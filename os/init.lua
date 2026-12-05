@@ -123,8 +123,18 @@ local function call(path, method, ...)
   return table.unpack(r, 2, r.n)
 end
 
-function fs.exists(p) return call(p, "exists") end
-function fs.isDirectory(p) return call(p, "isDirectory") end
+-- A folder that only exists because drives are mounted below it (e.g. /mnt).
+local function virtualDir(p)
+  local dir = canonical(p)
+  if dir == "/" then return false end
+  dir = dir .. "/"
+  for _, m in ipairs(mounts) do
+    if m.prefix ~= dir and m.prefix:sub(1, #dir) == dir then return true end
+  end
+  return false
+end
+function fs.exists(p) return virtualDir(p) or call(p, "exists") end
+function fs.isDirectory(p) return virtualDir(p) or call(p, "isDirectory") end
 function fs.size(p) return call(p, "size") end
 function fs.lastModified(p) return call(p, "lastModified") end
 function fs.makeDirectory(p) return call(p, "makeDirectory") end
@@ -132,6 +142,7 @@ function fs.remove(p) return call(p, "remove") end
 
 function fs.list(p)
   local t, err = call(p, "list")
+  if not t and virtualDir(p) then t = {} end
   if not t then return nil, err end
   local out = {}
   for _, name in ipairs(t) do out[#out + 1] = name end

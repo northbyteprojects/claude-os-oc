@@ -90,7 +90,7 @@ sim.http = function(url, body, headers, method)
 end
 
 -------------------------------------------------------------------- boot 1
-sim.setup({ root = ROOT, eeprom = STOCK, chatbox = true, machines = {
+sim.setup({ root = ROOT, eeprom = STOCK, chatbox = true, drive2 = true, machines = {
   { type = "gt_machine", methods = {
     getSensorInformation = function() return { "Progress: 10 / 20 s", "Stored Energy: 1000 EU" } end,
     isMachineActive = function() return true end } } } })
@@ -238,6 +238,16 @@ do
   out, err = lua('local p = component.proxy("' .. machineAddr .. '"); return p.getSensorInformation()[2]')
   T.ok(not err and out:find("1000 EU", 1, true), "run_lua: machine proxy still works: " .. out)
   T.ok(#sim.requests == 0 or not sim.requests[#sim.requests].url:find("example.com", 1, true), "no request went out")
+  -- other drives: / shows mnt/, /mnt lists the drive, the drive's files are readable
+  local root = tools.run("list_files", { path = "/" }, ctx)
+  T.ok(root:find("mnt/", 1, true) ~= nil, "list / shows mnt/: " .. root)
+  local mnt, merr = tools.run("list_files", { path = "/mnt" }, ctx)
+  local id = sim.drive2Addr:sub(1, 3)
+  T.ok(not merr and mnt:find(id .. "/", 1, true) ~= nil, "list /mnt shows the second drive: " .. mnt)
+  local d2, derr = tools.run("list_files", { path = "/mnt/" .. id }, ctx)
+  T.ok(not derr and d2:find("readme.txt", 1, true) ~= nil, "list /mnt/<id> works: " .. d2)
+  local rd, rerr = tools.run("read_file", { path = "/mnt/" .. id .. "/readme.txt" }, ctx)
+  T.ok(not rerr and rd:find("second drive", 1, true) ~= nil, "read a file on the second drive: " .. rd)
 end
 
 -------------------------------------------------------------------- boot 2: our BIOS, encrypted key, 429 retry, reopen chat
