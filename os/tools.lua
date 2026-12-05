@@ -13,7 +13,7 @@ local function schema(props, req) return O({ type = "object", properties = O(pro
 
 tools.defs = {
   { name = "list_files", kind = "read",
-    description = "List a directory on this OpenComputers computer. Paths are absolute; / is the boot drive, /tmp the RAM disk, /mnt/<id>/ other drives. /home is the working folder.",
+    description = "List a directory on this OpenComputers computer. Paths are absolute; / is the boot drive, /tmp the RAM disk, /mnt/<first 3+ characters of the drive's address>/ other drives (list_components shows where each filesystem is). /home is the working folder.",
     input_schema = schema({ path = str("Directory, default /home") }) },
   { name = "read_file", kind = "read",
     description = "Read a text file, returned with line numbers. Long files are cut; use offset/limit to page.",
@@ -90,13 +90,15 @@ end
 --   EEPROM writes: could make the computer unbootable (/flash is the user's command)
 --   raw calls on the boot drive: they would bypass the key and OS-file rules of the file tools
 local EEPROM_WRITES = { set = true, setData = true, setLabel = true, makeReadonly = true }
+local BOOT_INFO = { getLabel = true, spaceUsed = true, spaceTotal = true, isReadOnly = true, exists = true,
+  isDirectory = true, list = true, size = true, lastModified = true }
 function tools.guard(addr, method)
   local ok, t = pcall(component.type, addr)
   t = ok and t or nil
   if t == "internet" then return "the internet card is reserved for Claude OS itself" end
   if t == "eeprom" and EEPROM_WRITES[method] then return "writing the EEPROM is reserved for the user (/flash)" end
-  if t == "filesystem" and addr == fs.resolve("/") then
-    return "raw access to the boot drive is not allowed; use the file tools (or fs.read in Lua)"
+  if t == "filesystem" and addr == fs.resolve("/") and not BOOT_INFO[method] then
+    return "raw file access to the boot drive (/) is not allowed; use the file tools (or fs.read in Lua)"
   end
 end
 
@@ -461,7 +463,16 @@ function impl.list_components(input, ctx)
   for addr, t in component.list() do
     if not filter or t:lower():find(filter, 1, true) then
       local slot = component.slot(addr)
-      rows[#rows + 1] = string.format("%-24s %s%s", t, addr, (slot and slot >= 0) and (" slot " .. slot) or "")
+      local where = ""
+      if t == "filesystem" then
+        for _, m in ipairs(fs.mounts()) do
+          if m.addr == addr then
+            where = m.path == "/" and "  (boot drive, files at /)" or m.path == "/tmp/" and "  (RAM disk, files at /tmp/)"
+              or ("  (files at " .. m.path .. ")")
+          end
+        end
+      end
+      rows[#rows + 1] = string.format("%-24s %s%s%s", t, addr, (slot and slot >= 0) and (" slot " .. slot) or "", where)
     end
   end
   table.sort(rows)

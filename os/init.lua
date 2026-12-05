@@ -107,6 +107,19 @@ function fs.resolve(path)
       return m.addr, "/" .. path:sub(#m.prefix + 1)
     end
   end
+  if dir:sub(1, 5) == "/mnt/" then -- /mnt/<longer address prefix>/...
+    local seg = dir:sub(6, (dir:find("/", 6, true) or 6) - 1)
+    if #seg > 3 then
+      local found
+      for _, m in ipairs(mounts) do
+        if m.addr:sub(1, #seg) == seg then
+          if found then found = nil; break end
+          found = m
+        end
+      end
+      if found then return found.addr, "/" .. path:sub(6 + #seg + 1) end
+    end
+  end
   return boot, path
 end
 

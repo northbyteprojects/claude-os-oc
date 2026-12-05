@@ -246,6 +246,13 @@ do
   T.ok(not merr and mnt:find(id .. "/", 1, true) ~= nil, "list /mnt shows the second drive: " .. mnt)
   local d2, derr = tools.run("list_files", { path = "/mnt/" .. id }, ctx)
   T.ok(not derr and d2:find("readme.txt", 1, true) ~= nil, "list /mnt/<id> works: " .. d2)
+  local full, ferr = tools.run("list_files", { path = "/mnt/" .. sim.drive2Addr }, ctx)
+  T.ok(not ferr and full:find("readme.txt", 1, true) ~= nil, "list /mnt/<full address> works: " .. full)
+  local comps = tools.run("list_components", { filter = "filesystem" }, ctx)
+  T.ok(comps:find("boot drive", 1, true) and comps:find("files at /mnt/" .. id .. "/", 1, true) and comps:find("RAM disk", 1, true),
+    "list_components says where each drive is: " .. comps)
+  T.eq((tools.permission("call_component", { address = sim.hddAddr, method = "spaceUsed" }, "bypass", conv, settings)), "allow", "boot drive info call allowed")
+  T.eq((tools.permission("call_component", { address = sim.hddAddr, method = "open", args = { "/x" } }, "bypass", conv, settings)), "deny", "boot drive file access still denied")
   local rd, rerr = tools.run("read_file", { path = "/mnt/" .. id .. "/readme.txt" }, ctx)
   T.ok(not rerr and rd:find("second drive", 1, true) ~= nil, "read a file on the second drive: " .. rd)
 end
