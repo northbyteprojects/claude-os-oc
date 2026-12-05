@@ -186,6 +186,9 @@ bytes per second of its length: the 128-minute tape is about 30 MB; changing the
 Reading a tape is fast for big files (one call reads any amount; a hard disk returns 2 KB per
 call), so large game data loads quicker from tape. Files are appended; replacing or deleting
 leaves gaps until `/tape compact <id>`. `/tape` lists the tapes with used and free space.
+Each formatted tape gets an id, shown in its label ("Claude tape 3fa91c"); Claude OS uses it to
+notice when you swap tapes, so keep the labels different. Programs can read it with
+`fs.tape(path):id()` and use it to find a tape again after it moved to another drive.
 Alternatively, a **Raid** joins three 4 MB hard disks into one 12 MB drive; each Raid is its own
 folder too.
 

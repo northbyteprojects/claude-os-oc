@@ -504,6 +504,13 @@ local function tapeDrive(size)
     end
     pos = math.min(size, pos + #s)
   end
+  -- test control (not a component method): put another cassette in the drive; returns the old one
+  sim.tapeSwap = function(cassette)
+    local old = { parts = parts, label = label }
+    cassette = cassette or {}
+    parts, label, pos = cassette.parts or {}, cassette.label or "", 0
+    return old
+  end
   return m, { isReady = true, getSize = true, getPosition = true, isEnd = true }
 end
 

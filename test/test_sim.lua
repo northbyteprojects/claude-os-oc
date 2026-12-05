@@ -485,6 +485,28 @@ while true do n = n + 1; gpu.set(5, 5, "LOOPING " .. n); os.sleep(0.05) end
   local big = string.rep("x", 70000)
   local okBig, errBig = fs2.write(tp .. "/big.bin", big)
   T.ok(not okBig and tostring(errBig):find("full", 1, true), "writing more than the tape holds fails cleanly: " .. tostring(errBig))
+  T.eq(fs2.size(tp .. "/game/lib/helper.lua"), 16, "fs.size works on a tape file (no 'size' field hiding the method)")
+  local id1 = tape:id()
+  T.ok(type(id1) == "string" and #id1 == 6, "a formatted tape has an id: " .. tostring(id1))
+  T.ok(tostring(tape:info().label):find(id1, 1, true), "the tape's label carries its id")
+  -- swap in a second Claude tape with the same size and the same label: the cached directory
+  -- must not be reused (it would be written over the other tape's files)
+  local first = sim.tapeSwap()
+  tape:format("Claude tape")
+  fs2.write(tp .. "/other.txt", "second tape")
+  local id2 = tape:id()
+  local second = sim.tapeSwap(first)
+  T.ok(id2 ~= id1, "the second tape gets its own id")
+  T.eq(fs2.read(tp .. "/game/lib/helper.lua"), "return { x = 8 }", "first tape's files are read after swapping it back")
+  T.ok(not fs2.exists(tp .. "/other.txt"), "the second tape's files are not shown for the first tape")
+  -- an old-format tape (no id, plain label) gets an id the first time it is loaded
+  local old = sim.tapeSwap()
+  tape:format(nil)
+  tape.dir.id = nil; tape:save(); tape.dir = nil
+  pcall(component.invoke, sim.tapeAddr, "setLabel", "Claude tape")
+  local id3 = tape:id()
+  T.ok(type(id3) == "string" and tape:info().label == "Claude tape " .. id3, "a tape formatted before ids gets one and a matching label")
+  sim.tapeSwap(old)
   local D2 = ROOT .. "/drive2"
   T.eq(host.read(D2 .. "/init.lua"), host.read(ROOT .. "/hdd/init.lua"), "/clone copied init.lua")
   T.ok(host.exists(D2 .. "/claude/app.lua") and host.exists(D2 .. "/claude/worker.lua") and host.exists(D2 .. "/claude/bios.lua"), "/clone copied the modules")

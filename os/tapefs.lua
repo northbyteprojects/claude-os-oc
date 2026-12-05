@@ -7,6 +7,9 @@
 --   D..       file data, appended; D = 32 + max(16 KB, min(256 KB, size / 16))
 -- Writing a file appends a new copy and updates the directory; the old copy's space comes
 -- back with compact(). Folders are implied by "/" in file names (empty ones are kept in "dirs").
+-- Each formatted tape has an id (directory "id", and in its label "Claude tape <id>"): the
+-- cached directory is only reused while the drive holds a tape with the same size and label,
+-- so swapping one Claude tape for another is noticed. Programs can key data by tape:id().
 local json = require("json")
 local tapefs = {}
 local T = {}
@@ -37,13 +40,23 @@ function T:writeAt(pos, s)
   if #s > 0 then inv(self, "write", s) end
 end
 
+local LABEL = "Claude tape"
+-- 6 hex digits from the drive address, the clock and math.random (unseeded random alone
+-- repeats after every boot)
+local function newId(self)
+  local n = (tonumber(self.addr:sub(1, 6), 16) or 0) + math.floor(computer.uptime() * 1000) +
+    math.floor((os.time() or 0) % 16777216) + math.random(0, 16777215)
+  return string.format("%06x", math.floor(n % 16777216))
+end
+
 -- Loads the directory (cached until the tape changes). Returns the directory or nil, err.
+-- (The capacity is kept in self.cap: a field named "size" would hide the T:size method.)
 function T:load()
   if not inv(self, "isReady") then self.dir = nil; return nil, "no tape in the tape drive" end
   local size = inv(self, "getSize")
   local stamp = tostring(size) .. ":" .. tostring(inv(self, "getLabel"))
   if self.dir and self.stamp == stamp then return self.dir end
-  self.dir, self.stamp, self.size = nil, stamp, size
+  self.dir, self.stamp, self.cap = nil, stamp, size
   local head = self:readAt(0, 32)
   if head:sub(1, #MAGIC) ~= MAGIC then return nil, "this tape is not formatted for Claude OS (/tape format)" end
   local n = tonumber(head:sub(#MAGIC + 1, #MAGIC + 10))
@@ -51,7 +64,21 @@ function T:load()
   if not ok or type(d) ~= "table" then return nil, "the tape's directory is damaged" end
   d.files, d.dirs = d.files or {}, d.dirs or {}
   self.dir = d
+  if type(d.id) ~= "string" then -- formatted before tapes had ids: give it one now
+    d.id = newId(self)
+    self:save()
+    local label = inv(self, "getLabel")
+    if label == nil or label == "" or label == LABEL then pcall(inv, self, "setLabel", LABEL .. " " .. d.id) end
+    self.stamp = tostring(size) .. ":" .. tostring(inv(self, "getLabel"))
+  end
   return d
+end
+
+-- The tape's id (stays with the tape when it moves to another drive), or nil, err.
+function T:id()
+  local d, err = self:load()
+  if not d then return nil, err end
+  return d.id
 end
 
 function T:save()
@@ -60,20 +87,21 @@ function T:save()
   for k, v in pairs(d.files) do files[k] = json.array({ v[1], v[2], v[3] }) end
   local dirs = json.object({})
   for k in pairs(d.dirs) do dirs[k] = true end
-  local s = json.encode(json.object({ files = files, dirs = dirs, ["end"] = d["end"], data = d.data }))
+  local s = json.encode(json.object({ files = files, dirs = dirs, ["end"] = d["end"], data = d.data, id = d.id }))
   if 32 + #s > d.data then error("the tape's directory is full (too many files)", 0) end
   self:writeAt(32, s)
   self:writeAt(0, MAGIC .. string.format("%010d", #s) .. string.rep(" ", 32 - #MAGIC - 10))
 end
 
--- Wipes the directory (the bytes stay until overwritten).
+-- Wipes the directory (the bytes stay until overwritten) and gives the tape a new id.
 function T:format(label)
   if not inv(self, "isReady") then return nil, "no tape in the tape drive" end
   local size = inv(self, "getSize")
   local data = self:dirSize(size)
-  self.dir = { files = {}, dirs = {}, ["end"] = data, data = data }
-  self.size = size
+  self.dir = { files = {}, dirs = {}, ["end"] = data, data = data, id = newId(self) }
+  self.cap = size
   self:save()
+  if label == LABEL then label = LABEL .. " " .. self.dir.id end
   if label then pcall(inv, self, "setLabel", label) end
   self.stamp = tostring(size) .. ":" .. tostring(inv(self, "getLabel"))
   return true
@@ -180,7 +208,7 @@ function T:writeAll(p, data, append)
   local old = d.files[p]
   if append and old then
     if old[1] + old[2] == d["end"] then -- the last file on the tape grows in place
-      if d["end"] + #data > self.size then return nil, "the tape is full (/tape compact may free space)" end
+      if d["end"] + #data > self.cap then return nil, "the tape is full (/tape compact may free space)" end
       self:writeAt(d["end"], data)
       old[2], old[3] = old[2] + #data, os.time()
       d["end"] = d["end"] + #data
@@ -189,7 +217,7 @@ function T:writeAll(p, data, append)
     end
     data = self:readAt(old[1], old[2]) .. data
   end
-  if d["end"] + #data > self.size then return nil, "the tape is full (/tape compact may free space)" end
+  if d["end"] + #data > self.cap then return nil, "the tape is full (/tape compact may free space)" end
   self:writeAt(d["end"], data)
   d.files[p] = { d["end"], #data, os.time() }
   d["end"] = d["end"] + #data
@@ -220,9 +248,9 @@ function T:info()
   local d = self:load()
   local used, n = 0, 0
   if d then for _, f in pairs(d.files) do used = used + f[2]; n = n + 1 end end
-  return { formatted = d ~= nil, size = self.size or inv(self, "getSize"), used = used, files = n,
-    free = d and (self.size - d["end"]) or 0, waste = d and (d["end"] - d.data - used) or 0,
-    label = inv(self, "getLabel") }
+  return { formatted = d ~= nil, size = self.cap or inv(self, "getSize"), used = used, files = n,
+    free = d and (self.cap - d["end"]) or 0, waste = d and (d["end"] - d.data - used) or 0,
+    label = inv(self, "getLabel"), id = d and d.id or nil }
 end
 
 return tapefs
