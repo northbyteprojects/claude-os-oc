@@ -130,7 +130,7 @@ function setup.keyScreen(S)
   local body = {
     "Paste your Anthropic API key (Shift+Insert, or middle-click) or type it. It starts with sk-ant-.",
     "",
-    { "Use a dedicated key for this computer with a monthly spend limit (console.anthropic.com > API keys / Limits). The key is stored on this computer's drive, which lives in the server's world save, and requests leave from the server.", c.yellow },
+    { "Use a dedicated key for this computer in its own workspace with a monthly spend limit (platform.claude.com: Spending > Spend limits > Workspace limits). The key is stored on this computer's drive, which lives in the server's world save, and requests leave from the server.", c.yellow },
   }
   while true do
     local key = setup.ask("API key", body, "Key", true)

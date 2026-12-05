@@ -40,9 +40,10 @@ one, input box and status line at the bottom, top bar with model, context size a
 
 ## 1. What you need
 
-**An Anthropic API key** from [console.anthropic.com](https://console.anthropic.com) (API keys).
-Make a dedicated key for this computer and set a monthly spend limit on the workspace
-(Settings > Limits); see [Security](#9-security-and-cost).
+**An Anthropic API key** from the Claude Console ([platform.claude.com](https://platform.claude.com)).
+Give it its own workspace and a monthly spend limit: Settings > Workspaces > create one (e.g.
+"Minecraft"); Spending > Spend limits > Workspace limits > pick it > Set limit; then create the
+key inside that workspace. See [Security](#9-security-and-cost).
 
 **Parts** (highest tier, for the full 160x50 screen and enough memory):
 
