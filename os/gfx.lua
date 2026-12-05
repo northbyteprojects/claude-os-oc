@@ -108,18 +108,20 @@ function gfx.clear(bg) gfx.fill(1, 1, W, H, bg or gfx.c.bg) end
 
 -- Copies the rows that changed since the last frame to the screen (nearby runs merged, so
 -- a frame is at most a few bitblt calls). gfx.full() forces a full copy next time.
-function gfx.present()
+function gfx.present(partial)
   local cur = sig
   sig = {}
   if not buf then return end
   local runs, y1 = {}, nil
   for y = 1, H do
+    if partial and not cur[y] then goto skip end
     local r = cur[y] and table.concat(cur[y], "\1") or ""
     if r ~= prev[y] then
       prev[y] = r
       if y1 and y - runs[#runs][2] <= 3 then runs[#runs][2] = y
       else runs[#runs + 1] = { y, y }; y1 = y end
     end
+    ::skip::
   end
   for _, run in ipairs(runs) do
     local h = run[2] - run[1] + 1

@@ -325,7 +325,7 @@ do
   local setPath = ROOT .. "/hdd/claude/data/settings.json"
   local st3 = json.decode(host.read(setPath))
   T.ok(type(st3.worker_token) == "string" and #st3.worker_token == 24, "worker token generated")
-  st3.history_kb, st3.auto_compact, st3.log_upload = 2, true, "off"
+  st3.history_kb, st3.auto_compact, st3.log_upload, st3.credit_usd, st3.credit_spent = 2, true, "off", 100, 0
   host.write(setPath, json.encode(st3))
   posts = {}
   sim.setup({ root = ROOT, eeprom = savedEeprom, modem = true, machines = {} })
@@ -422,6 +422,9 @@ while true do n = n + 1; gpu.set(5, 5, "LOOPING " .. n); os.sleep(0.05) end
   T.eq(r3, "reboot", "third boot ends with /reboot")
   if r3 ~= "reboot" then print(screen3) end
   T.ok(st.sent, "worker found at boot (top bar shows 1 worker)")
+  local st3b = json.decode(host.read(setPath))
+  T.ok((st3b.credit_spent or 0) > 0, "credit estimate counts this computer's spending (" .. tostring(st3b.credit_spent) .. ")")
+  T.ok(screen3:find("credit ~$99.", 1, true) ~= nil, "top bar shows the credit estimate")
   T.ok(st.q and st.stop and st.done, "/run: program shown, ended with q; looping program stopped with Ctrl+Alt+C; back in Claude OS")
   local all = {}
   for _, pp in ipairs(posts) do all[#all + 1] = pp.body end

@@ -350,6 +350,9 @@ Bypass: nothing asks. At each prompt: **Y** yes, **A** yes for this tool for the
 decides how much to think); effort sets the depth and the token spend. With "Refusal fallbacks"
 on, a request the model declines on policy grounds is retried by the API on a fallback model.
 
+**Free memory** in the top bar is the figure after Lua's clean-up (the highest reading of the last
+few seconds), because memory waiting to be collected makes the raw number jump around.
+
 **How much Claude remembers.** Claude only sees what the computer sends with each message, so
 a chat is kept under the **History budget** (settings, F2; "auto" = a quarter of the RAM:
 512 KB on 2 MB, about 1 MB on a 4 MB server, at most 3 MB, which is roughly Claude's whole
@@ -424,6 +427,10 @@ conversations themselves are never logged.
   addresses, so the internet card cannot reach your PC or home network, and nothing in the
   sandbox can touch real files.
 - The key never appears in logs or on screen (only its first and last characters in settings).
+- **Credit left**: an ordinary API key cannot read your account balance (only admin keys can, and
+  one should never sit on a game computer). Enter your Console balance in settings ("Credit
+  balance (estimate)") and the top bar shows `credit ~$…`, minus what this computer spends;
+  re-enter it now and then, since spending elsewhere is not seen.
 - **Cost**: the top bar shows the chat's cost and the session total. The whole history is
   cached (prompt caching), so follow-up turns mostly pay the cheap cache-read rate. Prices per
   million tokens (input / output): Opus 5.5 $4 / $20, Sonnet 5.5 $2 / $10, Haiku 5.5 $0.10 / $0.50,

@@ -138,6 +138,12 @@ function S.settingsRows()
       act = function() st.model = cycle(modelIds, st.model); save() end, hint = "Prices per MTok in/out: Opus 5.5 $4/$20, Sonnet 5.5 $2/$10, Haiku 5.5 $0.10/$0.50, Fable 5.2 $8/$40" },
     { label = "Effort", show = function() return st.effort end, act = function() st.effort = cycle(api.EFFORTS, st.effort); save() end,
       hint = "Thinking depth and token spend. low is cheap and fast; high suits tool work; xhigh/max cost more." },
+    { label = "Credit balance (estimate)", show = function()
+        local cr = tonumber(st.credit_usd) or 0
+        if cr <= 0 then return "off (Enter: type your Console balance)" end
+        return string.format("~$%.2f left of $%.2f entered", cr - (tonumber(st.credit_spent) or 0), cr)
+      end, num = { "credit_usd", 0, 100000, decimal = true },
+      hint = "Type your balance from the Claude Console; Claude OS subtracts what this computer spends. Other API use is not seen: re-enter it now and then." },
     { label = "Max tokens per reply", show = function() return tostring(st.max_tokens) end, num = { "max_tokens", 1024, 128000 },
       hint = "Upper bound for one reply. Large replies use a lot of RAM on the computer." },
     { label = "Show thinking summaries", show = onoff("show_thinking"), act = function() st.show_thinking = not st.show_thinking; save() end,
@@ -210,7 +216,11 @@ local function settingsKey(ch, code)
       local v = st.edit:text()
       if r.num then
         local n = tonumber(v)
-        if n then S.settings[r.num[1]] = math.max(r.num[2], math.min(r.num[3], math.floor(n))) end
+        if n then
+          if not r.num.decimal then n = math.floor(n) end
+          S.settings[r.num[1]] = math.max(r.num[2], math.min(r.num[3], n))
+          if r.num[1] == "credit_usd" then S.settings.credit_spent = 0 end
+        end
       else
         S.settings[r.text] = v
       end
@@ -670,9 +680,9 @@ function app.main()
     if S.needKey and not S.busy then S.needKey = false; setup.keyScreen(S) end
     kernel.logTick()
     if S.busy then S.dirty = true end
-    if computer.uptime() - (S.lastTop or 0) >= 2 then -- keep the top bar (free memory) current;
-      S.lastTop = computer.uptime()                   -- only changed rows reach the screen
-      S.dirty = true
+    if computer.uptime() - (S.lastTop or 0) >= 2 then -- keep the top bar (free memory) current
+      S.lastTop = computer.uptime()
+      if not S.dirty and not S.overlay then ui.drawTop(S) end
     end
     if S.dirty and computer.uptime() >= nextFrame then
       S.dirty = false

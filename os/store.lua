@@ -18,7 +18,7 @@ store.defaults = {
   fallbacks = true, mode = "default", auto_read_calls = true, history_kb = 0, auto_compact = true,
   tool_result_kb = 8, system_prompt = "", sidebar = true, tasks_panel = true, fit_screen = true,
   log_chat = "errors", log_chat_range = 8, log_upload = "off", log_url = "", log_gist = "",
-  log_token = "", log_interval = 0, log_debug = false,
+  log_token = "", log_interval = 0, log_debug = false, credit_usd = 0, credit_spent = 0,
   update_url = "https://raw.githubusercontent.com/northbyteprojects/claude-os-oc/main/os/",
 }
 

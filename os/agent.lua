@@ -230,6 +230,10 @@ local function account(S, conv, r, model)
   local c = api.cost(model, u)
   conv.cost = (conv.cost or 0) + c
   S.sessionCost = (S.sessionCost or 0) + c
+  if (tonumber(S.settings.credit_usd) or 0) > 0 then
+    S.settings.credit_spent = (tonumber(S.settings.credit_spent) or 0) + c
+    store.saveSettings(S.settings)
+  end
   S.ctx = (u.input or 0) + (u.cache_read or 0) + (u.cache_write or 0) + (u.output or 0)
   S.lastUsage = u
   kernel.log("I", string.format("req m=%s stop=%s in=%.0f cw=%.0f cr=%.0f out=%.0f usd=%.4f t=%.1f mem=%.0f",

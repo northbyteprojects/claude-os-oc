@@ -184,6 +184,21 @@ function ui.layout(S)
 end
 
 -------------------------------------------------------------------- parts
+-- Free memory as it is after Lua's next clean-up: the highest reading of the last 8 samples
+-- (one per top-bar draw), since uncollected garbage only ever lowers the raw figure.
+function ui.freeMem(S)
+  local now = computer.uptime()
+  S.memS = S.memS or {}
+  if not S.memT or now - S.memT >= 2 then
+    S.memT = now
+    S.memS[#S.memS + 1] = computer.freeMemory()
+    if #S.memS > 8 then table.remove(S.memS, 1) end
+  end
+  local best = 0
+  for _, v in ipairs(S.memS) do if v > best then best = v end end
+  return best
+end
+
 local function topbar(S, R)
   local W = gfx.W
   gfx.fill(1, 1, W, 1, c.side)
@@ -194,7 +209,9 @@ local function topbar(S, R)
   if #net.workers > 0 then parts[#parts + 1] = #net.workers .. " worker" .. (#net.workers > 1 and "s" or "") end
   if S.conv then parts[#parts + 1] = string.format("$%.4f", S.conv.cost or 0) end
   parts[#parts + 1] = string.format("session $%.4f", S.sessionCost or 0)
-  parts[#parts + 1] = fmtk(computer.freeMemory()) .. "B free"
+  local cr = tonumber(S.settings.credit_usd) or 0
+  if cr > 0 then parts[#parts + 1] = string.format("credit ~$%.2f", cr - (tonumber(S.settings.credit_spent) or 0)) end
+  parts[#parts + 1] = fmtk(ui.freeMem(S)) .. "B free"
   local right = table.concat(parts, "  │  ") .. " "
   local rw = gfx.width(right)
   local x = 2 + gfx.text(2, 1, "✻ Claude", c.accent, c.side)
@@ -511,6 +528,15 @@ local function dropbox(S)
 end
 
 -------------------------------------------------------------------- frame
+-- Redraws only the top bar (the periodic refresh), copying just that row to the screen.
+function ui.drawTop(S)
+  if not hits or not S.R then return ui.draw(S) end
+  local keep = #hits
+  topbar(S, S.R)
+  for i = #hits, keep + 1, -1 do hits[i] = nil end -- the full draw already registered its click area
+  gfx.present(true)
+end
+
 function ui.draw(S)
   hits = {}
   local R = ui.layout(S)
