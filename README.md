@@ -222,6 +222,22 @@ Auto-compact keeps the important parts when a chat outgrows it.
 **Terminal Server + Remote Terminal** (optional): a virtual screen and keyboard in a handheld
 terminal, so you can use Claude OS away from the wall. 2 / 4 / 8 terminals per server tier.
 
+### Computronics parts (GTNH 2.9 config and recipes checked)
+
+| Part | Use with Claude OS | Recipe |
+| --- | --- | --- |
+| **Chat Box** | log lines into your client's `latest.log` (section 8) | crafting table, LV |
+| **Rack Capacitor** | an energy buffer that sits in a rack slot (no adjacency bonus) and reports its charge | Assembler 240 EU/t: Advanced Circuit Board, a Capacitor, Microchips, glass, ink |
+| **Light Board** / **Switch Board** | rack panels with 4 lights / 4 switches that programs control or read (`light_board`, `switch_board`); Claude can use them through `call_component` | Assembler 240 EU/t |
+| **Beep Card**, **Sound Card**, **Noise Card** | sounds; Claude can play them through `call_component` | Assembler 480 / 960 EU/t |
+| **Radar**, **Camera** | Claude can see nearby players and entities / distances | crafting table, HV parts |
+| **Speech Box** | text to speech; needs MaryTTS installed in the instance (see the Computronics wiki) | |
+| **Tape Drive** + **Cassette Tapes** | storage; Claude OS does not need it | |
+| **Magical Memory (Creative)** | up to 64 MB RAM (see "The main server") | Extreme Crafting, UEV |
+| **Adapter drivers** | the config turns on drivers for GregTech machines, GregTech digital chests, EnderIO, Storage Drawers, AE2 spatial IO and Draconic energy storage, so Adapters next to those blocks give Claude methods to read them | |
+
+Every Computronics block counts as one component, like an Adapter.
+
 ## 4. Install
 
 The files are in [`os/`](os/): `init.lua` (the OS kernel), modules (`app`, `agent`, `api`,
