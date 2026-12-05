@@ -11,10 +11,11 @@ REPO="$(cd "$ROOT/.." && pwd)"
 JDK="${JDK:-/c/Program Files/Eclipse Adoptium/jdk-25.0.5.8-hotspot/bin}"
 OC_JAR="${OC_JAR:-$(ls "$REPO"/GT_New_Horizons_2.9.0_Java_17-26/.minecraft/mods/OpenComputers-*.jar | head -1)}"
 B="$HERE/.build"
-if [ ! -f "$B/LuaRun.class" ] || [ "$HERE/LuaRun.java" -nt "$B/LuaRun.class" ]; then
+if [ ! -f "$B/LuaRun.class" ] || [ ! -f "$B/stock_bios.lua" ] || [ "$HERE/LuaRun.java" -nt "$B/LuaRun.class" ]; then
   mkdir -p "$B"
   (cd "$B" && "$JDK/jar" xf "$OC_JAR" assets/opencomputers/lib/libjnlua52-windows-x86_64.dll assets/opencomputers/lib/libjnlua53-windows-x86_64.dll \
-     && mv assets/opencomputers/lib/*.dll . && rm -rf assets)
+     assets/opencomputers/lua/bios.lua \
+     && mv assets/opencomputers/lib/*.dll . && mv assets/opencomputers/lua/bios.lua stock_bios.lua && rm -rf assets)
   "$JDK/javac" -nowarn -cp "$OC_JAR" -d "$B" "$HERE/LuaRun.java"
 fi
 VER="$1"; shift

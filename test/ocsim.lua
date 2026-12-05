@@ -67,8 +67,10 @@ function computer.realTime() return sim.clock end
 function computer.energy() return 10000 end
 function computer.maxEnergy() return 10000 end
 function computer.beep() end
-function computer.getBootAddress() return sim.eepromData ~= "" and sim.eepromData or nil end
-function computer.setBootAddress(a) sim.eepromData = a or "" end
+-- machine.lua: getBootAddress = computer.getBootAddress (nil: ComputerAPI has none), and
+-- setBootAddress = spcall(nil) (raises). A BIOS has to define both, as the stock one does.
+local function noBoot() error("attempt to call a nil value", 2) end
+computer.getBootAddress, computer.setBootAddress = nil, noBoot
 function computer.pushSignal(...) sim.push(...) end
 -- like the real machine, shutdown is a yield to the host (sim.boot runs the BIOS as a coroutine)
 function computer.shutdown(reboot) coroutine.yield({ shutdown = true, reboot = reboot }); error("resumed after shutdown") end
@@ -352,6 +354,7 @@ end
 -- opts: root (host folder for drives), eeprom (code), bootFiles (map path->content)
 function sim.setup(opts)
   sim.comps, sim.queue, sim.requests, sim.clock, sim.steps = {}, {}, {}, 0, 0
+  computer.getBootAddress, computer.setBootAddress = nil, noBoot -- undo the last BIOS
   collectgarbage()
   sim.memBase = collectgarbage("count")
   nextId = 1

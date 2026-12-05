@@ -8,6 +8,10 @@ local function I(a, m, ...)
   if r[1] then return table.unpack(r, 2, r.n) end
   return nil, r[2]
 end
+-- The machine has no native boot address: it lives in the EEPROM's data (as in the stock BIOS).
+local ee = C.list("eeprom")()
+P.getBootAddress = function() local d = I(ee, "getData"); return d ~= "" and d or nil end
+P.setBootAddress = function(a) return I(ee, "setData", a or "") end
 local gpu, scr = C.list("gpu")(), C.list("screen")()
 local W, H = 0, 0
 if gpu and scr then

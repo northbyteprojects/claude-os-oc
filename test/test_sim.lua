@@ -17,21 +17,8 @@ for _, m in ipairs(MODS) do host.write(ROOT .. "/hdd/claude/" .. m .. ".lua", ho
 local BIOS = host.read("os/bios.lua")
 T.ok(#BIOS <= 4096, "bios.lua fits the EEPROM (" .. #BIOS .. " bytes)")
 
--- a stock-like Lua BIOS: boots /init.lua from the boot address or any drive
-local STOCK = [[
-local addr = computer.getBootAddress()
-local function try(a)
-  if not a or not component.invoke(a, "exists", "/init.lua") then return nil end
-  local h = component.invoke(a, "open", "/init.lua")
-  local b = {}
-  repeat local d = component.invoke(a, "read", h, math.huge); b[#b + 1] = d until not d
-  component.invoke(a, "close", h)
-  return load(table.concat(b), "=init")
-end
-local init = try(addr)
-if not init then for a in component.list("filesystem") do init = try(a); if init then computer.setBootAddress(a); break end end end
-return init()
-]]
+-- the real stock Lua BIOS from the OpenComputers jar (test/run.sh extracts it)
+local STOCK = assert(host.read("test/.build/stock_bios.lua"), "run via test/run.sh")
 
 -------------------------------------------------------------------- SSE helpers
 local function ev(t) return "event: " .. t.type .. "\ndata: " .. json.encode(t) .. "\n\n" end

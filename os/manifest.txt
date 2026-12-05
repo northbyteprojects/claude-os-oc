@@ -8,8 +8,8 @@ store.lua 9104
 tools.lua 20669
 agent.lua 18495
 ui.lua 21856
-setup.lua 10917
+setup.lua 10978
 app.lua 24322
-init.lua 18508
-bios.lua 3513
+init.lua 19047
+bios.lua 3798
 claude-install.lua 6083

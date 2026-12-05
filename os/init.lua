@@ -53,7 +53,18 @@ end
 -------------------------------------------------------------------- filesystem
 local fs = {}
 K.fs = fs
-local boot = computer.getBootAddress()
+-- The boot drive: the EEPROM's data (both our BIOS and the stock Lua BIOS keep it there; the
+-- machine itself has no native computer.getBootAddress), else the drive holding Claude OS.
+local function bootAddress()
+  local ee = component.list("eeprom")()
+  local ok, d = pcall(invoke, ee or "", "getData")
+  if ok and type(d) == "string" and component.type(d) == "filesystem" then return d end
+  for a in component.list("filesystem") do
+    local ok2, has = pcall(invoke, a, "exists", "/claude/app.lua")
+    if ok2 and has then return a end
+  end
+end
+local boot = bootAddress()
 K.boot = boot
 local mounts = {} -- { {prefix="/mnt/abc/", addr=...}, ... }, longest prefix first
 

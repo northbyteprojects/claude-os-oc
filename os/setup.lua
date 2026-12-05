@@ -204,7 +204,7 @@ function setup.writeBios()
   local ok, err = pcall(component.invoke, e, "set", data)
   if not ok then return nil, tostring(err) end
   pcall(component.invoke, e, "setLabel", "Claude BIOS")
-  computer.setBootAddress(kernel.boot)
+  pcall(component.invoke, e, "setData", kernel.boot) -- the boot address lives in the EEPROM's data
   kernel.log("I", "bios written " .. #data .. "B")
   return true
 end
