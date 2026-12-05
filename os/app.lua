@@ -293,6 +293,7 @@ local function cmd(line)
   elseif name == "run" then S.runProgram(arg)
   elseif name == "clone" then S.clone(arg)
   elseif name == "tape" then S.tapeCmd(arg)
+  elseif name == "pool" then require("poolcmd")(S, arg)
   elseif name == "flash-spare" then setup.spareBios(S)
   elseif name == "workers" then S.scanWorkers(true)
   elseif name == "worker-flash" then setup.workerFlash(S)
@@ -321,7 +322,7 @@ local function cmd(line)
   S.dirty = true
 end
 
-local COMMANDS = { "/run ", "/clone ", "/tape ", "/flash-spare", "/new", "/compact", "/model ", "/effort ", "/mode ", "/rename ", "/cost", "/clear-tasks", "/key",
+local COMMANDS = { "/run ", "/clone ", "/tape ", "/pool ", "/flash-spare", "/new", "/compact", "/model ", "/effort ", "/mode ", "/rename ", "/cost", "/clear-tasks", "/key",
   "/flash", "/workers", "/worker-flash", "/update", "/log", "/lock", "/unlock", "/reboot", "/system ", "/help" }
 
 local function submit()
@@ -346,7 +347,7 @@ end
 
 -------------------------------------------------------------------- drops
 local OSFILES = { ["init.lua"] = "/init.lua", ["bios.lua"] = "/claude/bios.lua" }
-for _, m in ipairs({ "app", "agent", "api", "edit", "gfx", "http", "json", "md", "net", "setup", "sha256", "store", "tapefs", "tools", "ui", "worker" }) do
+for _, m in ipairs({ "app", "agent", "api", "edit", "gfx", "http", "json", "md", "net", "pool", "poolcmd", "setup", "sha256", "store", "tapefs", "tools", "ui", "worker" }) do
   OSFILES[m .. ".lua"] = "/claude/" .. m .. ".lua"
 end
 
@@ -443,6 +444,10 @@ function S.tapeCmd(arg)
   elseif sub == "format" then
     local m = findTape(id)
     if not m then return S.flashMsg("Which tape? /tape format <id> (see /tape)", gfx.c.red) end
+    local okP, inPool = pcall(m.tape.isDirectory, m.tape, "pool")
+    if okP and inPool then
+      return S.flashMsg("That tape holds storage pool data: /pool remove " .. tostring(m.tape:id()) .. " first", gfx.c.red)
+    end
     S.confirm("Format the tape in " .. m.path .. "? Its file list is wiped; anything on it is lost.", function()
       local ok, err = m.tape:format("Claude tape")
       kernel.log("I", "tape format " .. tostring(ok))
@@ -565,7 +570,8 @@ function S.runProgram(path)
   local loaded = {}
   env.require = function(n)
     if n == "component" then return component elseif n == "computer" then return comp
-    elseif n == "event" then return event elseif n == "filesystem" then return fs end
+    elseif n == "event" then return event elseif n == "filesystem" then return fs
+    elseif n == "pool" then return require("pool") end
     if loaded[n] ~= nil then return loaded[n] end
     local rel = tostring(n):gsub("%.", "/") .. ".lua"
     local tries = { dir .. "/" .. rel, dir .. "/lib/" .. rel, "/home/lib/" .. rel }

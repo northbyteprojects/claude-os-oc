@@ -11,7 +11,7 @@ local function rmrf(p)
 end
 rmrf(ROOT)
 -- install like claude-install.lua does
-local MODS = { "app", "agent", "api", "edit", "gfx", "http", "json", "md", "net", "setup", "sha256", "store", "tapefs", "tools", "ui", "bios", "worker" }
+local MODS = { "app", "agent", "api", "edit", "gfx", "http", "json", "md", "net", "pool", "poolcmd", "setup", "sha256", "store", "tapefs", "tools", "ui", "bios", "worker" }
 host.write(ROOT .. "/hdd/init.lua", host.read("os/init.lua"))
 for _, m in ipairs(MODS) do host.write(ROOT .. "/hdd/claude/" .. m .. ".lua", host.read("os/" .. m .. ".lua")) end
 local BIOS = host.read("os/bios.lua")
@@ -588,5 +588,95 @@ do
   T.ok(st.ok1, "a correctly signed release is accepted and found up to date (signature and SHA-256 checked)")
   T.ok(st.forged, "a release with a forged signature is refused")
   T.ok(st.noenergy, "when the Data Card never gets the energy to check the signature, /update stops with the reason and installs nothing")
+end
+
+-------------------------------------------------------------------- boot 5: storage pools (pool.lua, /pool)
+-- Three 1.2 MB drives labeled raid and two small tape drives. A 1.5 MB file spans drives;
+-- /pool remove moves the data off a drive; the tape pool drains by tape id; programs get
+-- require("pool"); /tape format refuses a tape with pool data.
+do
+  local CAP = 1200000
+  sim.setup({ root = ROOT, eeprom = savedEeprom, machines = {}, raids = { CAP, CAP, CAP }, tapes = { 120000, 120000 } })
+  sim.eepromData = sim.hddAddr
+  local function blob(n, seed) -- deterministic bytes, not one repeated character
+    local t = {}
+    for i = 1, n, 64 do t[#t + 1] = string.format("%-64s", string.format("%d:%d:", seed, i)) end
+    return table.concat(t):sub(1, n)
+  end
+  local BIG, TAPE = blob(1500000, 1), blob(20000, 2)
+  st = {}
+  local pool, A
+  sim.driver = function()
+    if sim.sees("Claude OS stopped") or sim.sees("BIOS - boot error") then return end
+    if sim.sees("How can I help?") and not st.lib then
+      st.lib = true
+      pool = require("pool")
+      for _, m in ipairs(kernel.fs.mounts()) do if m.tape then m.tape:format("Claude tape") end end
+      local dp = pool.disks()
+      st.dmembers = #dp.members
+      st.w1 = dp:write("game/big.bin", BIG) and dp:write("Save Game.txt", "level 3")
+      local m = dp:stat("game/big.bin")
+      local on = {}
+      for _, id in ipairs(m.at) do on[id] = (on[id] or 0) + 1 end
+      A = m.at[1]
+      st.layout = on[A] == 2 and #m.at == 3 and m.at[3] ~= A -- fills the first drive, then the next
+      local p2 = pool.disks()
+      st.r1 = p2:read("game/big.bin") == BIG and p2:read("game/big.bin", 524000, 2000) == BIG:sub(524001, 526000)
+      local r = p2:reader("game/big.bin")
+      st.r2 = r:read(1048570, 20) == BIG:sub(1048571, 1048590) and p2:read("Save Game.txt") == "level 3"
+      local tp = pool.tapes({ chunk = 8192 })
+      st.tmembers = #tp.members
+      st.tw = tp:write("level1.pak", TAPE)
+      local tm = tp:stat("level1.pak")
+      st.tapeHome = tm.at[1]
+      local moved, n = tp:drain(tm.at[1])
+      local tp2 = pool.tapes()
+      st.tdrain = moved == 20000 and n == 1 and #tp.members == 1 and tp2:read("level1.pak") == TAPE
+      pool.setMember("tape", st.tapeHome, "exclude")
+      host.write(ROOT .. "/hdd/home/p.lua", 'local p = require("pool").disks(); fs.write("/home/out.txt", #p.members .. " " .. #p:list())')
+      sim.type("/pool\r"); return
+    end
+    if st.lib and not st.st1 and sim.sees("Disk pool: 3 member") then
+      st.st1 = sim.sees("Tape pool: 1 member") and sim.sees("removed (/pool add")
+      sim.type("/pool remove " .. A .. "\r"); return
+    end
+    if st.st1 ~= nil and not st.y and sim.sees("Move all pool data off disk " .. A) then st.y = true; sim.type("y"); return end
+    if st.y and not st.rm and sim.sees("left the disk pool") then
+      st.rm = true
+      local holder -- the tape that now holds the pool file
+      for _, m in ipairs(kernel.fs.mounts()) do if m.tape and m.tape:id() ~= st.tapeHome then holder = m.path end end
+      sim.type("/tape format " .. holder:match("/mnt/([^/]+)") .. "\r"); return
+    end
+    if st.rm and not st.fmt and (sim.sees("holds storage pool data") or sim.sees("Format the tape")) then
+      st.fmt = true
+      st.refused = sim.sees("holds storage pool data")
+      if not st.refused then sim.type("n") end
+      sim.type("/run /home/p.lua\r"); return
+    end
+    if st.fmt and not st.ran and host.read(ROOT .. "/hdd/home/out.txt") then
+      st.ran = true
+      sim.type("/reboot\r"); return
+    end
+  end
+  local r5 = sim.boot()
+  if r5 ~= "reboot" then print(sim.screenText()) end
+  T.eq(r5, "reboot", "fifth boot ends with /reboot")
+  T.eq(st.dmembers, 3, "the three drives labeled raid form the disk pool")
+  T.ok(st.w1, "files written to the disk pool")
+  T.ok(st.layout, "a file fills the drive with the most room first, then continues on the next")
+  T.ok(st.r1 and st.r2, "whole file, ranges across chunk borders and the cached reader read back the same bytes")
+  T.eq(st.tmembers, 2, "both formatted tapes form the tape pool")
+  T.ok(st.tw and st.tdrain, "draining a tape moves its file to the other tape intact")
+  T.ok(st.st1, "/pool lists members and a removed tape")
+  T.ok(st.rm, "/pool remove finishes")
+  local dp = pool.disks()
+  T.eq(#dp.members, 2, "the removed drive is out of the disk pool")
+  T.ok(dp:read("game/big.bin") == BIG and dp:read("Save Game.txt") == "level 3", "every file is intact after the drive's data was moved")
+  local gone = true
+  for i, a in ipairs(sim.raidAddrs) do if a:sub(1, 8) == A and host.exists(ROOT .. "/raid" .. i .. "/pool") then gone = false end end
+  T.ok(gone, "the removed drive's pool folder is deleted")
+  T.ok(pool.config().disk.exclude[A], "the removal is remembered in pool.json")
+  T.ok(st.refused, "/tape format refuses a tape that holds pool data")
+  T.eq(host.read(ROOT .. "/hdd/home/out.txt"), "2 2", "a /run program gets require(\"pool\")")
 end
 T.done("sim")

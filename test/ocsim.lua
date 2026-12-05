@@ -223,7 +223,7 @@ function sim.find(text) -- x, y of the first occurrence on screen
 end
 
 -------------------------------------------------------------------- filesystem
-local function fsComp(root, label)
+local function fsComp(root, label, cap)
   host.mkdir(root)
   local handles, nh = {}, 0
   local function p(path) return root .. "/" .. tostring(path):gsub("^/+", "") end
@@ -259,6 +259,13 @@ local function fsComp(root, label)
     end
     return nh
   end
+  function m.seek(h, whence, off)
+    local f = handles[h]
+    if not f or not f.data then return nil, "bad file descriptor" end
+    local base = whence == "cur" and f.pos - 1 or whence == "end" and #f.data or 0
+    f.pos = math.max(0, base + (off or 0)) + 1
+    return f.pos - 1
+  end
   function m.read(h, n)
     local f = handles[h]
     if f.pos > #f.data then return nil end
@@ -267,12 +274,22 @@ local function fsComp(root, label)
     f.pos = f.pos + #s
     return s
   end
-  function m.write(h, s) host.append(handles[h].path, s); return true end
+  local function used(dir)
+    local n = 0
+    for _, e in ipairs(host.list(dir) or {}) do
+      if e:sub(-1) == "/" then n = n + used(dir .. "/" .. e:sub(1, -2)) else n = n + (host.size(dir .. "/" .. e) or 0) end
+    end
+    return n
+  end
+  function m.write(h, s)
+    if cap and used(root) + #s > cap then return nil, "not enough space" end
+    host.append(handles[h].path, s); return true
+  end
   function m.close(h) handles[h] = nil end
   function m.getLabel() return label end
   function m.setLabel(l) label = l; return l end
-  function m.spaceUsed() return 0 end
-  function m.spaceTotal() return 4 * 1024 * 1024 end
+  function m.spaceUsed() return cap and used(root) or 0 end
+  function m.spaceTotal() return cap or 4 * 1024 * 1024 end
   function m.isReadOnly() return false end
   local direct = { exists = true, isDirectory = true, size = true, list = true, read = true, open = true, close = true, getLabel = true }
   return m, direct
@@ -546,6 +563,16 @@ function sim.setup(opts)
   if opts.tape then
     local tm2, td2 = tapeDrive(opts.tape)
     sim.tapeAddr = add("tape_drive", tm2, td2)
+  end
+  -- opts.raids = { capacity, ... }: drives labeled "raid"; opts.tapes = { size, ... }: more tape drives
+  sim.raidAddrs, sim.tapeAddrs = {}, {}
+  for i, cap in ipairs(opts.raids or {}) do
+    local rm, rd = fsComp(opts.root .. "/raid" .. i, "raid", cap)
+    sim.raidAddrs[i] = add("filesystem", rm, rd)
+  end
+  for i, size in ipairs(opts.tapes or {}) do
+    local tm3, td3 = tapeDrive(size)
+    sim.tapeAddrs[i] = add("tape_drive", tm3, td3)
   end
   if opts.drive2 then
     local dm, dd = fsComp(opts.root .. "/drive2", "spare")

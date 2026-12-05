@@ -189,6 +189,30 @@ leaves gaps until `/tape compact <id>`. `/tape` lists the tapes with used and fr
 Each formatted tape gets an id, shown in its label ("Claude tape 3fa91c"); Claude OS uses it to
 notice when you swap tapes, so keep the labels different. Programs can read it with
 `fs.tape(path):id()` and use it to find a tape again after it moved to another drive.
+
+**Storage pools (`/pool`).** Claude OS joins many drives, or many tapes, into one store for
+programs. The **disk pool** is every drive labeled `raid` (a new Raid block has that label) plus
+drives you add with `/pool add <id>`; the boot drive is never used. The **tape pool** is every
+formatted tape. A file is cut into chunks (512 KB on drives, 2 MB on tapes), so it can be bigger
+than one drive or tape. A new file starts on the member with the most free space and stays on it
+while it fits, so files spread over the members while each file touches as few as possible.
+Programs use it with `local pool = require("pool")`, then `pool.disks()` or `pool.tapes()`:
+`p:write(name, data)`, `p:read(name [, offset, length])`, `p:writer(name)` (stream big files),
+`p:reader(name)` (cached random reads), `p:list()`, `p:size(name)`, `p:remove(name)`.
+
+| Command | What it does |
+| --- | --- |
+| `/pool` | both pools: members, what each holds and has free, and drives or tapes that are not in a pool |
+| `/pool files` | the files in each pool |
+| `/pool add <id>` | a drive (any label) or a formatted tape joins its pool |
+| `/pool remove <id>` | moves all pool data on that drive or tape onto the other members, then takes it out; it is then safe to remove. Stops without losing anything if the others lack room |
+| `/pool verify`, `/pool clean`, `/pool compact` | find damaged files and leftovers, delete leftovers, reclaim tape space |
+
+Ids are the first characters of a drive's address or a tape's id, as `/pool` shows them. Drives
+are known by their address and tapes by their own id, so moving a tape to another drive is fine.
+There is no second copy: a member that disappears without `/pool remove` takes its pieces of
+files with it, and taking a disk out of a Raid wipes that Raid. `/tape format` refuses a tape that
+holds pool data.
 Alternatively, a **Raid** joins three 4 MB hard disks into one 12 MB drive; each Raid is its own
 folder too.
 
@@ -386,7 +410,7 @@ right-click to delete it.
 
 **Commands**: `/run <file.lua>` (run a program full-screen, see below), `/new`, `/compact` (replace the history with a summary), `/model <name>`,
 `/effort <low|medium|high|xhigh|max>`, `/mode <default|accept|plan|bypass>`, `/rename <title>`,
-`/cost`, `/clear-tasks`, `/tape [format|compact <id>]`, `/key`, `/flash`, `/flash-spare` (Claude BIOS onto a spare EEPROM), `/clone <drive> [data]` (copy Claude OS to another drive), `/update`, `/log`, `/lock` (only you can use the computer),
+`/cost`, `/clear-tasks`, `/tape [format|compact <id>]`, `/pool [files|add|remove|verify|clean|compact]`, `/key`, `/flash`, `/flash-spare` (Claude BIOS onto a spare EEPROM), `/clone <drive> [data]` (copy Claude OS to another drive), `/update`, `/log`, `/lock` (only you can use the computer),
 `/unlock`, `/workers` (find worker computers), `/worker-flash` (make a worker EEPROM), `/system <text>`,
 `/reboot`, `/help`.
 
