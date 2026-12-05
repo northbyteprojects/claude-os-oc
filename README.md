@@ -1,0 +1,334 @@
+# Claude OS for OpenComputers
+
+A full-screen Claude client for an OpenComputers computer in Minecraft 1.7.10, written for
+GT New Horizons 2.9 (OpenComputers 1.12.71-GTNH). It brings its **own EEPROM BIOS and its own
+operating system**: no OpenOS and no stock Lua BIOS at runtime. It works much like the Claude
+desktop app:
+
+- a sidebar of saved chats, a chat pane with Markdown (headings, bold/italic, lists, tables,
+  code blocks), word wrap that knows wide characters, scrolling (wheel, PgUp/PgDn), an input
+  box with multi-line editing, history and paste, mouse/touch support
+- replies stream in as they are written (Server-Sent Events over the internet card)
+- **tools with permission prompts**, like the desktop app's agent mode: list/read/write/edit
+  files, run Lua in a sandbox, list components, call component methods (so Claude can read
+  GregTech machines through Adapters), a task list panel, and `wait` for watching machines
+- permission modes (Shift+Tab): Default, Accept edits, Plan (read-only), Bypass
+- model, effort, max tokens, thinking summaries and an extra system prompt in settings
+- token and cost counter, prompt caching on the whole history, `/compact`
+- first-run setup: paste the API key, optional passphrase encryption with a Data Card,
+  write the Claude BIOS to the EEPROM
+- updates itself from this repository (`/update`)
+- compact logs that can reach your PC: a Chat Box (ends up in your client's `latest.log`),
+  a secret GitHub gist, or your own receiver; scrubbed of keys, ids and personal data
+
+The screen: sidebar on the left, chat in the middle, task list on the right when Claude keeps
+one, input box and status line at the bottom, top bar with model, context size and cost.
+
+## Contents
+
+1. [What you need](#1-what-you-need)
+2. [Server config](#2-server-config)
+3. [Build the computer](#3-build-the-computer)
+4. [Install](#4-install) (four routes)
+5. [First start](#5-first-start)
+6. [Using it](#6-using-it)
+7. [Reading machines](#7-reading-machines)
+8. [Logs](#8-logs)
+9. [Security and cost](#9-security-and-cost)
+10. [Troubleshooting](#10-troubleshooting)
+11. [How it works, and testing](#11-how-it-works-and-testing)
+
+## 1. What you need
+
+**An Anthropic API key** from [console.anthropic.com](https://console.anthropic.com) (API keys).
+Make a dedicated key for this computer and set a monthly spend limit on the workspace
+(Settings > Limits); see [Security](#9-security-and-cost).
+
+**Parts** (highest tier, for the full 160x50 screen and enough memory):
+
+| Part | Count | Made in (GTNH 2.9 recipe) | Tier |
+| --- | --- | --- | --- |
+| Computer Case (Tier 3) | 1 | Assembler: EV Machine Casing, Titanium Plates, More Advanced Circuit Board, Microchip (Tier 3), Aluminium Rotors and Casings, Polyethylene; 480 EU/t | EV parts |
+| Central Processing Unit (Tier 3) | 1 | Circuit Assembler: 16 ALU, 4 Control Units, an EV circuit, Aluminium Casing, solder; 120 EU/t | EV circuit |
+| Graphics Card (Tier 3) | 1 | Circuit Assembler: Card Base, 32 ALU, 4 CU, 4 Microchip (Tier 3), Memory (Tier 3), solder; 480 EU/t | EV parts |
+| Memory (Tier 3.5) | 2 | Circuit Assembler: More Advanced Circuit Board, 64 RAM chips, 64 NAND chips, 4 Microchip (Tier 3), Electrum Foil, solder; 1,920 EU/t | EV |
+| Hard Disk Drive (Tier 3, 4 MB) | 1 | Assembler: Tungstensteel Casings, 8 Disk Platters, 2 Microchip (Tier 3), 4 Memory (Tier 3); 480 EU/t. Tier 2 (2 MB, HV) is plenty: the OS is 190 KB | EV parts (HV for tier 2) |
+| Internet Card | 1 | Circuit Assembler: Wireless Network Card (Tier 2), Interweb, Microchip (Tier 3), Obsidian Plate, Red Illumar Button, solder; 480 EU/t | EV parts |
+| Screen (Tier 3) | up to 48 (8x6) | Assembler: EV Machine Casing, Screen (Tier 2), 2 EV circuits, 8 Transistors, solder; 240 EU/t | EV |
+| Keyboard | 1 | Assembler: buttons, an LV circuit, Aluminium Casing; 60 EU/t | MV |
+| EEPROM | 1 | Circuit Assembler: Better Circuit Board, Microchip (Tier 1), 6 Transistors, Gold Foil, solder; 120 EU/t | MV |
+| Data Card (Tier 2 or 3), optional | 1 | Circuit Assembler: Card Base, Microchip (Tier 2 / 3), CPU (Tier 1 / 2), Electrum Bolts, solder; 156 / 480 EU/t | HV / EV parts |
+| Power Converter (+ Capacitor) | 1 | Assembler: Medium Voltage Transformer, Better Circuit Boards, Microchips (Tier 1), Aluminium Plates, Cable; 120 EU/t. Turns EU into OpenComputers power | MV |
+| Cable | some | Assembler: Gold Cable + a tiny pile of Redstone Alloy dust; 120 EU/t | MV |
+| Adapter, optional | 1 per machine | Assembler: LV Machine Casing, Better Circuit Board, 2 Cable, Microchip (Tier 1), Polyethylene; 120 EU/t | MV |
+| Chat Box (Computronics), optional | 1 | Crafting table: glass plates, LV Sensor, LV Emitter, basic circuits, tin cables, LV Machine Hull | LV |
+| For the install only: Lua BIOS EEPROM, OpenOS floppy, Disk Drive | 1 each | crafting table: EEPROM + OpenComputers manual; Floppy Disk + manual. Disk Drive: Assembler, 120 EU/t | MV |
+
+In short: the full build is an **EV-tier** project (Microchip (Tier 3) needs an EV circuit).
+A tier 2 build (tier 2 case, CPU, GPU and screen, HV) should also work, at 80x25 characters,
+but it is cramped and untested. The Memory (Tier 3.5) sticks matter most: Claude OS needs about
+220 KB of RAM plus the chat it holds. Recipes were checked in a recipe dump of GTNH 2.9; your
+NEI is the final word.
+
+The OpenOS floppy and the Lua BIOS EEPROM are only needed once, for routes A, B and D below,
+and can be borrowed.
+
+## 2. Server config
+
+These are the GTNH defaults in `config/OpenComputers.cfg` on the **server**; check them if
+something does not work (a hosted server may differ):
+
+| Setting | Needed | Why |
+| --- | --- | --- |
+| `internet.enableHttp` | `true` | HTTPS requests to api.anthropic.com |
+| `internet.enableHttpHeaders` | `true` | the API key and version travel as headers |
+| `internet.filteringRules` | default (`allow default` last) | api.anthropic.com, github.com, raw.githubusercontent.com are public addresses, which the default rules allow; only private/LAN addresses are denied |
+| `internet.requestTimeout` | `0` (no timeout) | replies can take minutes |
+| `misc.maxClipboardSize` | `65536` | largest paste (Shift+Insert); one signal per line, at most 1024 lines (`maxSignalQueueSize`) |
+| `misc.maxDropFileSize` / `maxDropFileCount` | `65536` / `16` | dragging files onto the screen (install route B, and sending files to Claude) |
+| `computer.eepromSize` | `4096` | the BIOS is 3.5 KB |
+| `computer.lua.ramSizes` | `...,768,1024` | tier 3.5 RAM is 1024 KB per stick |
+| `misc.maxScreenWidth/Height` | `8` / `6` | the largest multiblock screen |
+
+All requests go out **from the server**, with the server's IP address.
+
+## 3. Build the computer
+
+1. Place the **Computer Case (Tier 3)**. Put in: CPU (Tier 3), Graphics Card (Tier 3), two
+   Memory (Tier 3.5), Hard Disk Drive, Internet Card, optionally a Data Card (Tier 2 or 3). The
+   EEPROM goes in the EEPROM slot (a crafted Lua BIOS for routes A/B/D; any EEPROM for route C).
+2. Build the screen from **Screen (Tier 3)** blocks, up to 8 wide and 6 high; all blocks of a
+   multiblock screen must be the same tier. Tier 3 gives 160x50 characters. Put the **Keyboard**
+   on the screen (or next to it). Right-click the screen to open it.
+3. Power the case (OpenComputers needs energy; in GTNH use a Power Converter fed with EU or RF,
+   and a Capacitor helps). Connect case and screen with Cable, or place them touching.
+4. Optional: a **Computronics Chat Box** touching the case (or on a cable), for logs that reach
+   your PC (section 8).
+5. For machines: an **Adapter** touching each machine you want Claude to read, connected to the
+   computer by cable (section 7).
+
+## 4. Install
+
+The files are in [`os/`](os/): `init.lua` (the OS kernel), modules (`app`, `agent`, `api`,
+`ui`, `md`, `json`, `http`, `gfx`, `edit`, `store`, `tools`, `setup`), `bios.lua` (the EEPROM
+BIOS) and `claude-install.lua`. On the drive they become `/init.lua` and `/claude/*.lua`;
+chats and settings go to `/claude/data/`, Claude's working folder is `/home`.
+
+A blank EEPROM cannot write itself, and files have to reach the drive somehow, so the first
+install needs one of these:
+
+### A. From GitHub with a borrowed OpenOS floppy (easiest)
+
+1. Craft an **OpenOS floppy** and a **Lua BIOS EEPROM** (or borrow them). Put the Lua BIOS in
+   the case, the floppy in a Disk Drive next to the case (or in the case's disk slot).
+2. Start the computer; OpenOS runs from the floppy.
+3. Download and run the installer (it goes to OpenOS's RAM disk `/tmp`):
+
+   ```
+   wget -f https://raw.githubusercontent.com/northbyteprojects/claude-os-oc/main/os/claude-install.lua /tmp/ci.lua
+   /tmp/ci.lua --net
+   ```
+
+   It downloads every file listed in `os/manifest.txt`, checks sizes and syntax, writes them to
+   the hard disk, labels it "Claude OS", and offers to write the Claude BIOS to the EEPROM
+   (answer **Y**; this replaces the Lua BIOS on that EEPROM).
+4. Remove the floppy and reboot. OpenOS is not used again.
+
+### B. Drag and drop (no internet needed for the install)
+
+The GTNH build of OpenComputers accepts files dragged from your PC onto an open screen.
+OpenOS saves dropped files in its current folder.
+
+1. Boot the OpenOS floppy with the Lua BIOS as in A.
+2. Make a folder on the hard disk and enter it, e.g. `mkdir /mnt/abc/inst` and `cd /mnt/abc/inst`
+   (`abc` = first letters of the hard disk's address; `ls /mnt` lists them).
+3. In Windows Explorer select **all files in `os/`** (15 files plus `manifest.txt`; at most 16
+   per drop) and drag them onto the open screen.
+4. Run `./claude-install.lua`, then remove the floppy and reboot. Delete `/inst` later if you like.
+
+### C. Server files (no OpenOS at all)
+
+If you can reach the server's files (FTP or the host's file manager):
+
+1. Put the hard disk in the case and start the computer once with any EEPROM (a fresh Lua BIOS
+   will say "no bootable medium"). Use an Analyzer on the case to read the hard disk's address.
+2. On the server, copy into `world/opencomputers/<that address>/` (create the folder if missing;
+   your world folder may have another name): `os/init.lua` as `init.lua`, and every other
+   `os/*.lua` into a `claude/` subfolder. Skip `claude-install.lua`.
+3. Start the computer with the Lua BIOS. It boots our `/init.lua` directly, and the first-start
+   setup offers to write the Claude BIOS to the EEPROM.
+
+### D. Paste (fallback)
+
+With OpenOS running (as in A), `edit /mnt/abc/claude/app.lua`, paste the file's content with
+Shift+Insert, save, repeat for each file (each is under 64 KB and 1000 lines, the paste limits),
+then run `claude-install.lua` from the folder, or place `init.lua` and `claude/` by hand.
+
+### Updating
+
+In Claude OS type `/update`: it downloads `manifest.txt` and the changed files from this
+repository, checks them, and restarts. You can also drop new OS files on the screen; Claude OS
+offers to install them. The update source is the `update_url` setting.
+
+## 5. First start
+
+1. **Checks**: internet card and HTTP, screen size, video memory, RAM, keyboard, Data Card, EEPROM.
+2. **API key**: paste it (Shift+Insert or middle click) or type it. It is checked against the
+   API (`GET /v1/models`, free) before it is saved.
+3. **Encryption (optional)**: with a tier 2+ Data Card you can enter a passphrase. The key is
+   then stored AES-128 encrypted (key from SHA-256 of the passphrase and a random salt), and the
+   passphrase is asked at every boot. Leave it empty to store the key in plain text.
+4. **BIOS**: if the EEPROM does not hold the Claude BIOS yet, setup offers to write it. After
+   that the computer boots Claude OS directly. The BIOS shows a readable error screen if
+   anything fails, with R (reboot), O (boot another `/init.lua`, e.g. an OpenOS floppy, for
+   repairs) and S (shut down).
+
+## 6. Using it
+
+Type and press **Enter**. Shift+Enter (or Ctrl+J) makes a new line. Esc interrupts Claude.
+
+| Keys | |
+| --- | --- |
+| Enter / Shift+Enter | send / new line |
+| Shift+Insert, middle click | paste (up to 64 KB, 1024 lines) |
+| Up / Down | move in the text, or recall earlier messages |
+| Ctrl+W, Ctrl+U, Ctrl+K | delete word / to line start / to line end |
+| PgUp / PgDn, mouse wheel | scroll; Ctrl+Home / Ctrl+End jump to top / bottom |
+| Esc, Ctrl+C | interrupt |
+| Shift+Tab | cycle permission mode |
+| Ctrl+N | new chat; Ctrl+Up/Down switch chats |
+| F1 help, F2 settings, F3 sidebar, F4 task panel | |
+| Tab | complete a `/command` |
+
+Click a tool line or a thinking line to expand it. Click a chat in the sidebar to open it;
+right-click to delete it.
+
+**Commands**: `/new`, `/compact` (replace the history with a summary), `/model <name>`,
+`/effort <low|medium|high|xhigh|max>`, `/mode <default|accept|plan|bypass>`, `/rename <title>`,
+`/cost`, `/clear-tasks`, `/key`, `/flash`, `/update`, `/log`, `/system <text>`, `/reboot`, `/help`.
+
+**Permission modes.** Default: reading files and listing components run at once; writing files,
+running Lua and calling components ask first. Methods whose names start with get, is, has, list,
+count or can run without asking (setting). Accept edits: file writes run too. Plan: read-only.
+Bypass: nothing asks. At each prompt: **Y** yes, **A** yes for this tool for the rest of the chat,
+**N** no. Claude OS files and the key are protected in every mode.
+
+**Models.** Opus 5.5 (default), Sonnet 5.5, Haiku 5.5, Fable 5.2. Thinking is adaptive (Claude
+decides how much to think); effort sets the depth and the token spend. With "Refusal fallbacks"
+on, a request the model declines on policy grounds is retried by the API on a fallback model.
+
+**Memory.** The OS needs about 220 KB of the 2 MB. A chat's history is kept under the
+"History budget" (128 KB by default): the oldest turns are dropped first, or use `/compact`.
+
+**Dropping files.** Drag files from your PC onto the open screen: they are saved in `/home`
+(with their folder), where Claude can read them. Claude OS files are offered as an update.
+
+## 7. Reading machines
+
+Put an Adapter against a machine and connect it to the computer. GregTech machines show up
+as `gt_machine` components. Ask Claude, for example:
+
+- "What machines are connected? Which ones are idle?"
+- "Watch the EBF for 5 minutes and tell me if it stops."
+- "Write a Lua script in /home that prints the EU stored in every battery buffer."
+
+Claude uses `list_components`, `component_info` (methods and docs), `call_component`
+(e.g. `getSensorInformation`, `getEUStored`, `isMachineActive`) and `run_lua` for loops over many
+machines.
+
+## 8. Logs
+
+Every boot, request, tool call, retry and crash is logged as one compact line,
+`<epoch>.<n>|<level>|<message>` (levels D/I/W/E/X), to `/claude/data/log.txt` on the computer's
+drive (in the server's world save). `/log` shows the last lines. To get them onto your PC:
+
+| Route | Setup | Notes |
+| --- | --- | --- |
+| **Chat Box** (Computronics) | place one touching the computer; settings: Log to chat box = errors or all | lines appear in chat and in your client's `.minecraft/logs/latest.log`; `python tools/chatlog.py <path to .minecraft/logs>` extracts them. Nearby players see them too. |
+| **Secret gist** (recommended) | create a secret gist on github.com; create a token that can only write gists (classic token with only the `gist` scope, or a fine-grained token with Gists read/write); settings: Log upload = gist, Log gist id, Log token | each batch becomes a comment on the gist (the card cannot send PATCH, so it cannot edit a file); `python tools/gistlog.py <gist id>` downloads them |
+| **Your own receiver** | `python tools/logrecv.py --token <secret>` on a PC the server can reach (public address or a tunnel); settings: Log upload = url, Log URL, Log token | writes `logs/oc.log` |
+| **Pastebin** | Log upload = pastebin, Log token = your Pastebin api_dev_key | one unlisted paste per error or crash; the link is logged |
+
+Uploads go out every 5 minutes (gist, pastebin) or every few seconds (url), and soon after an
+error. **What leaves the server is scrubbed**: debug lines never do; the API key, request /
+message / tool ids, UUIDs and long hex strings, quoted strings (anything you or Claude wrote),
+file paths outside `/claude`, player names and non-ASCII are removed, and lines are cut to 300
+characters. Uploads carry a random install tag, never the computer's address. Your
+conversations themselves are never logged.
+
+## 9. Security and cost
+
+- **The key lives on the server.** The hard disk's files are in the server's world save, and
+  anyone with access to the server files (or OpenComputers' file access) can read a plain-text
+  key. Requests leave from the server. Use a **dedicated key with a spend limit**, and consider
+  the passphrase encryption (tier 2+ Data Card); the passphrase is never stored.
+- Claude can run Lua and call components when you allow it. Bypass mode allows everything;
+  use it only on a computer where that is fine.
+- The key never appears in logs or on screen (only its first and last characters in settings).
+- **Cost**: the top bar shows the chat's cost and the session total. The whole history is
+  cached (prompt caching), so follow-up turns mostly pay the cheap cache-read rate. Prices per
+  million tokens (input / output): Opus 5.5 $4 / $20, Sonnet 5.5 $2 / $10, Haiku 5.5 $0.10 / $0.50,
+  Fable 5.2 $8 / $40; cache writes cost 1.25x input. Check current prices on anthropic.com.
+
+## 10. Troubleshooting
+
+| Problem | Cause / fix |
+| --- | --- |
+| "The API rejected the request (400)" without details | The internet card cannot read error bodies (Java's HttpURLConnection throws on status >= 400 and OpenComputers never reads the error stream). Claude OS retries once without earlier thinking blocks. The log has the request id. Try `/compact` or a new chat. |
+| 401 | Wrong or revoked key: `/key`. |
+| 429 / 529 | Rate limited / overloaded: retried automatically with backoff. |
+| "http requests are unavailable" | `enableHttp` is false on the server. |
+| Nothing happens after sending | Check the status line; long thinking can take a while. Esc interrupts. |
+| "too long without yielding" in a run_lua result | The machine stops code that runs ~5 s without calling a component or `sleep()`. |
+| Screen is 80x25 or smaller | Tier 2 GPU or screen; tier 3 for both gives 160x50. |
+| Boot error screen | Read the message; R reboots, O boots another `/init.lua` (e.g. OpenOS floppy) to repair. |
+| Out of memory | Lower "History budget" or "Max tokens", `/compact`, or add RAM. |
+
+## 11. How it works, and testing
+
+- `bios.lua` (3.5 KB): finds the drive with `/init.lua` and `/claude/app.lua` (the EEPROM's
+  saved boot drive first), runs it, and shows errors.
+- `init.lua`: the kernel: path-based file access over all drives (`/`, `/tmp`, `/mnt/<id>/`),
+  `require`, an event queue that never loses signals, the log sinks, a crash screen.
+- `gfx.lua`: draws into a GPU video-memory buffer (free in this OpenComputers build) and shows
+  each frame with one `bitblt`, so there is no flicker.
+- `http.lua`: requests over the internet card and an SSE parser. `api.lua`: the Messages API
+  (`anthropic-version: 2026-10-21`, streaming, adaptive thinking, effort, automatic prompt
+  caching, refusal fallbacks), stream assembly, usage and cost.
+- `agent.lua`: the loop (stream, run tools with permission prompts, repeat), retries, history
+  trimming that keeps preserved thinking valid, `/compact`.
+- `tools.lua`, `ui.lua`, `md.lua`, `edit.lua`, `store.lua`, `setup.lua`, `app.lua`: tools,
+  screen, Markdown, text editing, storage, setup, and the main loop.
+
+Facts it relies on, read from OpenComputers 1.12.71: `internet.request` returns a handle;
+`read()` returns `""` while no data is buffered, `nil` at the end, at most 2048 bytes;
+`finishConnect()` raises for HTTP >= 400; the POST body uses the JVM's default charset (so the
+JSON is sent as pure ASCII); `string.find/match/gmatch/gsub` on strings of 500+ bytes run a
+very slow pure-Lua pattern engine in the sandbox, so the OS uses plain finds on long strings;
+pastes arrive as one `clipboard` signal per line; dropped files arrive as `drop_file`
+signals; GPU VRAM operations cost no call budget.
+
+**Tests** (outside the game, on OpenComputers' own Lua 5.2 and 5.3 natives taken from the mod
+jar, run through a small Java runner; needs a JDK and the OpenComputers jar):
+
+```
+bash test/run.sh both test/test_json.lua    # JSON round trips, escapes, 700 KB documents
+bash test/run.sh both test/test_md.lua      # Markdown and wrapping
+bash test/run.sh both test/test_core.lua    # SSE parser, API body, fallback echo, editor
+bash test/run.sh both test/test_sim.lua     # boots the whole OS in a simulated computer twice
+bash test/run.sh both test/test_syntax.lua
+python test/check_sizes.py                  # EEPROM, drop and paste limits; writes os/manifest.txt
+```
+
+`test/strict.lua` makes any pattern call on a 500+ byte string fail, like the slow path in the
+game. `test/ocsim.lua` simulates GPU (with VRAM and bitblt), drives, EEPROM, internet card,
+keyboard, clipboard, file drops and a Data Card; `test_sim.lua` drives a first-run setup,
+key encryption, BIOS flash, a streamed reply with thinking, text and three tool calls (one
+needing permission), a file drop, a reboot into our BIOS, a 429 retry and reopening a chat.
+
+Not covered by the tests (needs the game): the real network and API, real GPU colours and
+font, the real `unicode` widths, timing and call budgets, real Data Card crypto, Adapter
+components, and the Chat Box.
+
+`OC_JAR` points `test/run.sh` at an OpenComputers jar (default: a GTNH instance copy one
+folder up); `JDK` at a JDK's `bin` folder.

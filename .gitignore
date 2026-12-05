@@ -1,0 +1,7 @@
+# test runner build (classes + JNLua natives extracted from the OpenComputers jar)
+test/.build/
+# simulated drives written by the tests
+test/.sim/
+test/.sim-mem/
+# log files fetched or received on the PC (tools/*.py)
+logs/
