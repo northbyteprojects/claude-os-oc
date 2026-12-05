@@ -276,16 +276,32 @@ K.redact = redact
 -- The copy of a line that may leave the server (uploads, chat box). Online copies must hold
 -- nothing personal and nothing Anthropic could tie to the account: no key, no request /
 -- message / tool ids, no UUIDs or long hex, no quoted strings (user text), no file paths
--- outside /claude, no player names, ASCII only, 300 chars max. D lines never get here.
+-- outside /claude, no player names, ASCII only, 300 chars max (crash and error lines: each
+-- traceback part up to 300, 2000 in all). D lines never get here.
+local scrub
 local function public(line)
-  line = redact(line):sub(1, 300)
+  line = redact(line)
+  if line:find("|X|", 1, true) or line:find("|E|", 1, true) then
+    local out, i, n = {}, 1, 0 -- scrub each "\n"-separated part on its own (short strings)
+    while i <= #line and n < 2000 do
+      local j = line:find("\\n", i, true) or #line + 1
+      local part = scrub(line:sub(i, math.min(j - 1, i + 299)))
+      out[#out + 1] = part
+      n = n + #part + 2
+      i = j + 2
+    end
+    return table.concat(out, "\\n")
+  end
+  return scrub(line:sub(1, 300))
+end
+function scrub(line)
   line = line:gsub("[^\32-\126]", "")
   line = line:gsub("%a+_%w%w%w%w%w%w+", "#id")              -- req_..., msg_..., toolu_...
   line = line:gsub("%x%x%x%x%x%x%x%x[%x%-]*", "#")           -- UUIDs, addresses, hashes
   line = line:gsub("\"[^\"]*\"", "\"?\""):gsub("'[^']*'", function(q)
     return #q <= 26 and q:match("^'[%a_][%w_%.]*'$") and q or "'?'" -- keep code identifiers
   end)
-  line = line:gsub("/[%w_%.%-/]+", function(pth)
+  line = line:gsub("/[%a_%.][%w_%.%-/]*", function(pth) -- paths start with a letter ("1/2" is no path)
     if pth:sub(1, 8) == "/claude/" then return pth end
     return "/?"
   end)

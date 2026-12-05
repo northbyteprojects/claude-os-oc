@@ -199,6 +199,10 @@ for _, bad in ipairs({ "sk-ant", "XYZsecret", "req_011", "toolu_01", "msg_01", "
 end
 T.ok(pub:find("'content'", 1, true) and pub:find("/claude/app.lua", 1, true), "code identifiers and OS paths kept: " .. pub)
 T.ok(not kernel.redact("x sk-ant-api03-abc y"):find("api03", 1, true), "redact removes the whole key")
+local crash = kernel.public("9.1|X|crash mem=1814235/2097152 app:80: boom 'collectgarbage'" .. string.rep("\\nmachine:823: in upvalue 'errorCapture' /home/alice/x.lua", 12))
+T.ok(crash:find("mem=1814235/2097152", 1, true) ~= nil, "numbers with / are not paths: " .. crash:sub(1, 80))
+T.ok(#crash > 300 and #crash <= 2100, "crash lines keep more of the traceback (" .. #crash .. " chars)")
+T.ok(not crash:find("alice", 1, true), "paths in tracebacks scrubbed")
 
 -------------------------------------------------------------------- boot 2: our BIOS, encrypted key, 429 retry, reopen chat
 local setPath = ROOT .. "/hdd/claude/data/settings.json"
