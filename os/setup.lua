@@ -109,7 +109,8 @@ local function checks()
   row(mem >= 1024 * 1024, string.format("Memory %d KB%s", math.floor(mem / 1024), mem >= 1536 * 1024 and "" or " (2 x tier 3.5 RAM recommended)"))
   row(component.list("keyboard")() ~= nil, "Keyboard" .. (component.list("keyboard")() and "" or " missing"))
   local card, why = store.dataCard()
-  row(card ~= nil, "Data card" .. (card and " (key encryption available)" or (why and " is tier 1: encryption needs tier 2+" or " not installed (optional, for key encryption)")))
+  row(card ~= nil, "Data card" .. (card and (card.ecdsa and " tier 3 (key encryption and signed updates)" or " (key encryption available; tier 3 also checks update signatures)")
+    or (why and " is tier 1: encryption needs tier 2+" or " not installed (optional, for key encryption)")))
   row(setup.biosState() == "Claude BIOS (current)", "EEPROM: " .. setup.biosState())
   return out, net ~= nil and httpOk
 end

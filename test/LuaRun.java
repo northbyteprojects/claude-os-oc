@@ -30,6 +30,17 @@ public class LuaRun {
     fn(L, "list", st -> { st.newTable(); File[] fs = new File(s(st, 1)).listFiles(); int i = 1; if (fs != null) { java.util.Arrays.sort(fs); for (File f : fs) { st.pushString(f.getName() + (f.isDirectory() ? "/" : "")); st.rawSet(-2, i++); } } return 1; });
     fn(L, "time", st -> { st.pushNumber(System.nanoTime() / 1e9); return 1; });
     fn(L, "out", st -> { System.out.print(s(st, 1)); System.out.flush(); return 0; });
+    // real crypto for the simulated data card (the same Java classes OpenComputers uses)
+    fn(L, "sha256", st -> { try { st.pushByteArray(java.security.MessageDigest.getInstance("SHA-256").digest(st.toByteArray(1))); } catch (Exception e) { st.pushNil(); } return 1; });
+    fn(L, "ecdsaVerify", st -> {
+      try {
+        java.security.PublicKey k = java.security.KeyFactory.getInstance("EC").generatePublic(new java.security.spec.X509EncodedKeySpec(st.toByteArray(2)));
+        java.security.Signature sg = java.security.Signature.getInstance("SHA256withECDSA");
+        sg.initVerify(k); sg.update(st.toByteArray(1));
+        st.pushBoolean(sg.verify(st.toByteArray(3)));
+      } catch (Exception e) { st.pushBoolean(false); }
+      return 1;
+    });
     L.setGlobal("host");
     byte[] src = Files.readAllBytes(Paths.get(a[1]));
     int code = 0;

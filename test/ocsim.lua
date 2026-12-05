@@ -354,6 +354,12 @@ local function datacard()
     return table.concat(out)
   end
   function m.random(n) local t = {}; for i = 1, n do t[i] = string.char(math.random(0, 255)) end; return table.concat(t) end
+  -- tier 3: real SHA-256 and ECDSA verification through the test runner's Java
+  if sim.dataTier3 then
+    function m.sha256(s) return host.sha256(s) end
+    function m.deserializeKey(data, kind) return { kind = kind, der = data } end
+    function m.ecdsa(data, key, sig) return host.ecdsaVerify(data, key.der, sig) end
+  end
   return m
 end
 
@@ -451,6 +457,46 @@ function sim.addWorker(opts)
   return w
 end
 
+-------------------------------------------------------------------- tape drive
+local function tapeDrive(size)
+  local parts, pos, label = {}, 0, ""
+  local CH = 4096
+  local function getByte(i) -- 0-based
+    local c = parts[math.floor(i / CH)]
+    if not c then return "\0" end
+    local k = i % CH + 1
+    return c:sub(k, k)
+  end
+  local m = {}
+  function m.isReady() return true end
+  function m.getSize() return size end
+  function m.getPosition() return pos end
+  function m.isEnd() return pos >= size end
+  function m.getLabel() return label end
+  function m.setLabel(l) label = l; return l end
+  function m.seek(n) local old = pos; pos = math.max(0, math.min(size, pos + n)); return pos - old end
+  function m.read(n)
+    n = math.min(n or 1, size - pos)
+    local out = {}
+    for i = 0, n - 1 do out[#out + 1] = getByte(pos + i) end
+    pos = pos + n
+    return table.concat(out)
+  end
+  function m.write(s)
+    if type(s) == "number" then s = string.char(s % 256) end
+    for i = 1, #s do
+      local at = pos + i - 1
+      if at >= size then break end
+      local ci = math.floor(at / CH)
+      local c = parts[ci] or string.rep("\0", CH)
+      local k = at % CH + 1
+      parts[ci] = c:sub(1, k - 1) .. s:sub(i, i) .. c:sub(k + 1)
+    end
+    pos = math.min(size, pos + #s)
+  end
+  return m, { isReady = true, getSize = true, getPosition = true, isEnd = true }
+end
+
 -------------------------------------------------------------------- machine setup
 -- opts: root (host folder for drives), eeprom (code), bootFiles (map path->content)
 function sim.setup(opts)
@@ -480,6 +526,10 @@ function sim.setup(opts)
   sim.hddAddr = add("filesystem", m, d)
   local tm, td = fsComp(opts.root .. "/tmp", "tmpfs")
   sim.tmpAddr = add("filesystem", tm, td)
+  if opts.tape then
+    local tm2, td2 = tapeDrive(opts.tape)
+    sim.tapeAddr = add("tape_drive", tm2, td2)
+  end
   if opts.drive2 then
     local dm, dd = fsComp(opts.root .. "/drive2", "spare")
     sim.drive2Addr = add("filesystem", dm, dd)

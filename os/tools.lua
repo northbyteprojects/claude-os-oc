@@ -13,7 +13,7 @@ local function schema(props, req) return O({ type = "object", properties = O(pro
 
 tools.defs = {
   { name = "list_files", kind = "read",
-    description = "List a directory on this OpenComputers computer. Paths are absolute; / is the boot drive, /tmp the RAM disk, /mnt/<first 3+ characters of the drive's address>/ other drives (list_components shows where each filesystem is). /home is the working folder.",
+    description = "List a directory on this OpenComputers computer. Paths are absolute; / is the boot drive, /tmp the RAM disk, /mnt/<first 3+ characters of the drive's address>/ other drives and cassette tapes in Tape Drives (list_components shows where each one is). /home is the working folder.",
     input_schema = schema({ path = str("Directory, default /home") }) },
   { name = "read_file", kind = "read",
     description = "Read a text file, returned with line numbers. Long files are cut; use offset/limit to page.",
@@ -464,6 +464,11 @@ function impl.list_components(input, ctx)
     if not filter or t:lower():find(filter, 1, true) then
       local slot = component.slot(addr)
       local where = ""
+      if t == "tape_drive" then
+        for _, m in ipairs(fs.mounts()) do
+          if m.addr == addr then where = "  (cassette tape, files at " .. m.path .. "; raw bytes via its methods would damage the files)" end
+        end
+      end
       if t == "filesystem" then
         for _, m in ipairs(fs.mounts()) do
           if m.addr == addr then

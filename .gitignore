@@ -5,3 +5,5 @@ test/.sim/
 test/.sim-mem/
 # log files fetched or received on the PC (tools/*.py)
 logs/
+# private signing key for releases (tools/Sign.java): never commit or publish
+.keys/

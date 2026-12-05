@@ -176,13 +176,18 @@ times the old default; with Magical Memory it reaches the 3 MB cap (about as muc
 | **Internet Card**, **Data Card (Tier 2 or 3)**, **Network Card** | the cards Claude OS uses; one card slot stays free |
 | **Hard disks + Raids** | storage, below |
 
-**Storage.** The largest drive in the pack is the Tier 3 hard disk (4 MB); a **Raid** joins three
-into one 12 MB drive. Each Raid is its own drive (`/mnt/<id>/` in Claude OS), so about 128 MB
-is **eleven Raids** (132 MB), one component each (no problem with 1024). Raids wipe disks when
-they are put in, so use fresh ones. Cassette tapes hold 4096 bytes per second of length: the
-128-minute tape is about 30 MB, as raw bytes (not files). Raising the last entry of
-`tapeLengths` in `config/computronics.cfg` to 546 gives a 128 MB tape, but Claude OS cannot keep
-files on tapes.
+**Storage: cassette tapes or Raids.** Claude OS itself must boot from a hard disk (the BIOS
+loads `/init.lua` from a drive), but programs and their data can live on **cassette tapes**:
+put a tape in a **Tape Drive** (Computronics) connected to the server, type `/tape format <id>`
+once, and the tape appears as a folder `/mnt/<id>/`, like a drive. Claude's file tools, `/run`
+and `require` all work on it, so a big game can be run straight from tape. A tape stores 4096
+bytes per second of its length: the 128-minute tape is about 30 MB; changing the last number of
+`tapeLengths` in `config/computronics.cfg` to 546 makes it 128 MB (your config, your call).
+Reading a tape is fast for big files (one call reads any amount; a hard disk returns 2 KB per
+call), so large game data loads quicker from tape. Files are appended; replacing or deleting
+leaves gaps until `/tape compact <id>`. `/tape` lists the tapes with used and free space.
+Alternatively, a **Raid** joins three 4 MB hard disks into one 12 MB drive; each Raid is its own
+folder too.
 
 **Setting it up from the computer you already have:**
 1. Put a **fresh hard disk** in your current computer's second slot. Type
@@ -335,7 +340,11 @@ then run `claude-install.lua` from the folder, or place `init.lua` and `claude/`
 ### Updating
 
 In Claude OS type `/update`: it downloads `manifest.txt` and the changed files from this
-repository, checks them, and restarts. You can also drop new OS files on the screen; Claude OS
+repository, checks them, and restarts. Every file's SHA-256 is checked against the manifest
+(any data card), and with a **Tier 3 Data Card** the manifest's **signature** is checked too:
+releases are signed with a private key that only the publisher holds (EC P-256, ECDSA), so even
+someone who took over the repository could not get changed files installed. The installer
+checks the signature as well when it finds a Tier 3 card. You can also drop new OS files on the screen; Claude OS
 offers to install them. The update source is the `update_url` setting.
 
 ## 5. First start
@@ -373,7 +382,7 @@ right-click to delete it.
 
 **Commands**: `/run <file.lua>` (run a program full-screen, see below), `/new`, `/compact` (replace the history with a summary), `/model <name>`,
 `/effort <low|medium|high|xhigh|max>`, `/mode <default|accept|plan|bypass>`, `/rename <title>`,
-`/cost`, `/clear-tasks`, `/key`, `/flash`, `/flash-spare` (Claude BIOS onto a spare EEPROM), `/clone <drive> [data]` (copy Claude OS to another drive), `/update`, `/log`, `/lock` (only you can use the computer),
+`/cost`, `/clear-tasks`, `/tape [format|compact <id>]`, `/key`, `/flash`, `/flash-spare` (Claude BIOS onto a spare EEPROM), `/clone <drive> [data]` (copy Claude OS to another drive), `/update`, `/log`, `/lock` (only you can use the computer),
 `/unlock`, `/workers` (find worker computers), `/worker-flash` (make a worker EEPROM), `/system <text>`,
 `/reboot`, `/help`.
 
@@ -463,6 +472,9 @@ conversations themselves are never logged.
   drive's files sit in your world save. OpenComputers' filter blocks private and local
   addresses, so the internet card cannot reach your PC or home network, and nothing in the
   sandbox can touch real files.
+- **Data Card tiers:** the key encryption is AES-128 on Tier 2 and Tier 3 alike (OpenComputers
+  offers no stronger cipher). Tier 3 adds public-key cryptography (EC keys, ECDH, ECDSA), which
+  Claude OS uses to check that updates are signed by the release key.
 - The key never appears in logs or on screen (only its first and last characters in settings).
 - **Credit left**: an ordinary API key cannot read your account balance (only admin keys can, and
   one should never sit on a game computer). Enter your Console balance in settings ("Credit

@@ -8,13 +8,15 @@ Limits (read from OpenComputers 1.12.71 and the GTNH config):
   <= 16 files per drop        (maxDropFileCount)
 Usage: python test/check_sizes.py   (from opencomputers-claude/)
 """
+import hashlib
 import os
+import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OS = os.path.join(HERE, '..', 'os')
 # install order: modules first, init.lua and bios.lua last
-ORDER = ['json', 'http', 'net', 'api', 'gfx', 'md', 'edit', 'store', 'tools', 'agent', 'ui', 'setup', 'app']
+ORDER = ['json', 'tapefs', 'http', 'net', 'api', 'gfx', 'md', 'edit', 'store', 'tools', 'agent', 'ui', 'setup', 'app']
 
 problems = []
 files = []
@@ -44,7 +46,17 @@ if drops > 2:
 
 with open(os.path.join(OS, 'manifest.txt'), 'w', newline='\n') as f:
     for name, size, _ in files:
-        f.write(f'{name} {size}\n')
+        digest = hashlib.sha256(open(os.path.join(OS, name), 'rb').read()).hexdigest()
+        f.write(f'{name} {size} {digest}\n')
+# sign it (Claude OS checks this with a Tier 3 Data Card); the key stays on this PC in .keys/
+KEY = os.path.join(HERE, '..', '.keys', 'update.key')
+if os.path.exists(KEY):
+    java = os.path.join(os.environ.get('JDK', r'C:\Program Files\Eclipse Adoptium\jdk-25.0.5.8-hotspot\bin'), 'java')
+    subprocess.run([java, os.path.join(HERE, '..', 'tools', 'Sign.java'), 'sign', KEY,
+                    os.path.join(OS, 'manifest.txt'), os.path.join(OS, 'manifest.sig')], check=True)
+    print('manifest signed (os/manifest.sig)')
+else:
+    print('no .keys/update.key: manifest NOT signed')
 
 total = sum(f[1] for f in files)
 for name, size, lines in files:

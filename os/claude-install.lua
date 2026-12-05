@@ -79,6 +79,19 @@ if useNet then
 end
 if not list or #list == 0 then die("empty manifest") end
 
+-- With a Tier 3 Data Card, refuse a download whose manifest is not signed by the release key.
+local PUBKEY = "3059301306072a8648ce3d020106082a8648ce3d0301070342000456ee202db0256db8dbfc5592b21111c9d2ae5605b84f73cdd148c26d07da6526b8cf857fbc37ffc769fcf004fe0e4875b7344e114777f62a1160ac39c32d89dc"
+if useNet and component.isAvailable("data") and component.data.ecdsa then
+  local sig = download(BASE .. "manifest.sig")
+  local manText = download(BASE .. "manifest.txt")
+  local function unhex(h) return (h:gsub("%x%x", function(x) return string.char(tonumber(x, 16)) end)) end
+  local key = component.data.deserializeKey(unhex(PUBKEY), "ec-public")
+  if not (sig and manText and key and component.data.ecdsa(manText, key, unhex(sig:match("%x+") or ""))) then
+    die("the release signature does not match; nothing was installed")
+  end
+  say("Release signature verified (Tier 3 Data Card).")
+end
+
 -------------------------------------------------------------------- target drive
 local candidates = {}
 for addr in component.list("filesystem") do

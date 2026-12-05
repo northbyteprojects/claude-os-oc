@@ -89,11 +89,25 @@ fs.canonical = canonical
 function fs.remount()
   mounts = {}
   local tmp = computer.tmpAddress()
+  local addrs = {}
   for addr in component.list("filesystem") do
-    if addr ~= boot then
-      local prefix = addr == tmp and "/tmp/" or ("/mnt/" .. addr:sub(1, 3) .. "/")
-      mounts[#mounts + 1] = { prefix = prefix, addr = addr }
+    if addr ~= boot then addrs[#addrs + 1] = { addr = addr } end
+  end
+  -- Computronics tape drives: files on cassette tapes (tapefs.lua), /mnt/<id>/ like a drive
+  local okT, tapefs = pcall(require, "tapefs")
+  if okT then
+    for addr in component.list("tape_drive") do addrs[#addrs + 1] = { addr = addr, tape = tapefs.new(addr) } end
+  end
+  -- /mnt/<id>/: the first 3 characters of the address, more if another drive shares them
+  for _, a in ipairs(addrs) do
+    local n = 3
+    for _, b in ipairs(addrs) do
+      if b ~= a and a.addr ~= tmp and b.addr ~= tmp then
+        while n < #a.addr and a.addr:sub(1, n) == b.addr:sub(1, n) do n = n + 1 end
+      end
     end
+    local prefix = (a.addr == tmp) and "/tmp/" or ("/mnt/" .. a.addr:sub(1, n) .. "/")
+    mounts[#mounts + 1] = { prefix = prefix, addr = a.addr, tape = a.tape }
   end
   table.sort(mounts, function(a, b) return #a.prefix > #b.prefix end)
 end
@@ -104,7 +118,7 @@ function fs.resolve(path)
   local dir = path .. "/"
   for _, m in ipairs(mounts) do
     if dir:sub(1, #m.prefix) == m.prefix then
-      return m.addr, "/" .. path:sub(#m.prefix + 1)
+      return m.addr, "/" .. path:sub(#m.prefix + 1), m
     end
   end
   if dir:sub(1, 5) == "/mnt/" then -- /mnt/<longer address prefix>/...
@@ -117,7 +131,7 @@ function fs.resolve(path)
           found = m
         end
       end
-      if found then return found.addr, "/" .. path:sub(6 + #seg + 1) end
+      if found then return found.addr, "/" .. path:sub(6 + #seg + 1), found end
     end
   end
   return boot, path
@@ -125,13 +139,20 @@ end
 
 function fs.mounts()
   local t = { { path = "/", addr = boot } }
-  for _, m in ipairs(mounts) do t[#t + 1] = { path = m.prefix, addr = m.addr } end
+  for _, m in ipairs(mounts) do t[#t + 1] = { path = m.prefix, addr = m.addr, tape = m.tape } end
   return t
 end
 
 local function call(path, method, ...)
-  local addr, p = fs.resolve(path)
-  local r = table.pack(pcall(invoke, addr, method, p, ...))
+  local addr, p, m = fs.resolve(path)
+  local r
+  if m and m.tape then
+    local f = m.tape[method]
+    if not f then return nil, method .. " is not supported on tapes" end
+    r = table.pack(pcall(f, m.tape, p, ...))
+  else
+    r = table.pack(pcall(invoke, addr, method, p, ...))
+  end
   if not r[1] then return nil, r[2] end
   return table.unpack(r, 2, r.n)
 end
@@ -147,6 +168,7 @@ local function virtualDir(p)
   return false
 end
 function fs.exists(p) return virtualDir(p) or call(p, "exists") end
+function fs.tape(p) local _, _, m = fs.resolve(p); return m and m.tape end
 function fs.isDirectory(p) return virtualDir(p) or call(p, "isDirectory") end
 function fs.size(p) return call(p, "size") end
 function fs.lastModified(p) return call(p, "lastModified") end
@@ -176,8 +198,9 @@ function fs.list(p)
 end
 
 function fs.rename(a, b)
-  local aa, ap = fs.resolve(a)
+  local aa, ap, am = fs.resolve(a)
   local ba, bp = fs.resolve(b)
+  if aa == ba and am and am.tape then return am.tape:rename(ap, bp) end
   if aa == ba then
     local ok, err = pcall(invoke, aa, "rename", ap, bp)
     if ok then return err end
@@ -191,7 +214,12 @@ function fs.rename(a, b)
 end
 
 function fs.read(path)
-  local addr, p = fs.resolve(path)
+  local addr, p, m = fs.resolve(path)
+  if m and m.tape then
+    local ok, data, err = pcall(m.tape.readAll, m.tape, p)
+    if not ok then return nil, data end
+    return data, err
+  end
   local ok, h = pcall(invoke, addr, "open", p, "rb")
   if not ok or not h then return nil, ok and "cannot open " .. path or h end
   local buf = {}
@@ -212,7 +240,12 @@ end
 fs.parent = parent
 
 function fs.write(path, data, append)
-  local addr, p = fs.resolve(path)
+  local addr, p, m = fs.resolve(path)
+  if m and m.tape then
+    local ok, res, err = pcall(m.tape.writeAll, m.tape, p, data, append)
+    if not ok then return nil, res end
+    return res, err
+  end
   local dir = parent(p)
   if dir ~= "" and dir ~= "/" then pcall(invoke, addr, "makeDirectory", dir) end
   local ok, h = pcall(invoke, addr, "open", p, append and "ab" or "wb")
@@ -236,7 +269,12 @@ function fs.writeSafe(path, data)
 end
 
 function fs.info(path)
-  local addr = fs.resolve(path)
+  local addr, _, m = fs.resolve(path)
+  if m and m.tape then
+    local ok, i = pcall(m.tape.info, m.tape)
+    if not ok then return { addr = addr, tape = true } end
+    return { addr = addr, tape = true, label = i.label, used = i.used, total = i.size, readOnly = false, info = i }
+  end
   local function q(m) local ok, v = pcall(invoke, addr, m); return ok and v or nil end
   return { addr = addr, label = q("getLabel"), used = q("spaceUsed"), total = q("spaceTotal"),
     readOnly = q("isReadOnly") }

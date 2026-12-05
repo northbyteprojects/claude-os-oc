@@ -11,7 +11,7 @@ local function rmrf(p)
 end
 rmrf(ROOT)
 -- install like claude-install.lua does
-local MODS = { "app", "agent", "api", "edit", "gfx", "http", "json", "md", "net", "setup", "store", "tools", "ui", "bios", "worker" }
+local MODS = { "app", "agent", "api", "edit", "gfx", "http", "json", "md", "net", "setup", "store", "tapefs", "tools", "ui", "bios", "worker" }
 host.write(ROOT .. "/hdd/init.lua", host.read("os/init.lua"))
 for _, m in ipairs(MODS) do host.write(ROOT .. "/hdd/claude/" .. m .. ".lua", host.read("os/" .. m .. ".lua")) end
 local BIOS = host.read("os/bios.lua")
@@ -28,6 +28,10 @@ local function chunked(s, size)
   return out
 end
 local O, A = json.object, json.array
+-- where Claude OS mounted a component (addresses in the sim share their first characters)
+function sim.mountOf(addr)
+  for _, m in ipairs(kernel.fs.mounts()) do if m.addr == addr then return m.path:sub(1, -2) end end
+end
 
 local machineAddr
 local function streamToolUse()
@@ -328,7 +332,7 @@ do
   st3.history_kb, st3.auto_compact, st3.log_upload, st3.credit_usd, st3.credit_spent = 2, true, "off", 100, 0
   host.write(setPath, json.encode(st3))
   posts = {}
-  sim.setup({ root = ROOT, eeprom = savedEeprom, modem = true, drive2 = true, machines = {} })
+  sim.setup({ root = ROOT, eeprom = savedEeprom, modem = true, drive2 = true, tape = 65536, machines = {} })
   sim.eepromData = sim.hddAddr
   local fw = host.read("os/worker.lua")
   local at = fw:find("@TOKEN@", 1, true)
@@ -404,9 +408,23 @@ do
     if st.stop and sim.sees("Program stopped (Ctrl+Alt+C)") and not st.big then st.big = true; sim.type("/run /home/big/main.lua\r"); return end
     if st.big and sim.sees("MODULE OK 42 true") and not st.bigq then st.bigq = true; sim.type("q"); return end
     if st.bigq and sim.sees("Program ended") and not st.clone then
-      st.clone = true; sim.type("/clone /mnt/" .. sim.drive2Addr:sub(1, 3) .. " data\r"); return
+      st.clone = true; sim.type("/clone " .. sim.mountOf(sim.drive2Addr) .. " data\r"); return
     end
-    if st.clone and sim.sees("Copied Claude OS to") and not st.done then st.done = true; sim.type("/reboot\r"); return end
+    if st.clone and sim.sees("Copied Claude OS to") and not st.tlist then st.tlist = true; sim.type("/tape\r"); return end
+    if st.tlist and sim.sees("not formatted") and not st.tfmt then
+      st.tfmt = true; sim.type("/tape format " .. sim.mountOf(sim.tapeAddr) .. "\r"); return
+    end
+    if st.tfmt and sim.sees("Format the tape") and not st.tyes then st.tyes = true; sim.type("y"); return end
+    if st.tyes and sim.sees("ready for files") and not st.trun then
+      st.trun = true
+      local tp = sim.mountOf(sim.tapeAddr)
+      st.tw1 = kernel.fs.write(tp .. "/game/main.lua", 'local gpu = component.proxy(component.list("gpu")())\ngpu.set(5, 5, "FROM TAPE " .. require("helper").x)\nwhile true do local ev, _, ch = require("event").pull("key_down"); if ch == string.byte("q") then return end end')
+      st.tw2 = kernel.fs.write(tp .. "/game/lib/helper.lua", "return { x = 7 }")
+      sim.type("/run " .. tp .. "/game/main.lua\r")
+      return
+    end
+    if st.trun and sim.sees("FROM TAPE 7") and not st.tq then st.tq = true; sim.type("q"); return end
+    if st.tq and sim.sees("Program ended") and not st.done then st.done = true; sim.type("/reboot\r"); return end
   end
   host.write(ROOT .. "/hdd/home/prog.lua", [==[
 local event = require("event")
@@ -444,6 +462,29 @@ while true do n = n + 1; gpu.set(5, 5, "LOOPING " .. n); os.sleep(0.05) end
   T.ok(screen3:find("credit ~$99.", 1, true) ~= nil, "top bar shows the credit estimate")
   T.ok(st.q and st.stop and st.done, "/run: program shown, ended with q; looping program stopped with Ctrl+Alt+C; back in Claude OS")
   T.ok(st.bigq, "/run: a program with a lib/ module, dofile and fs works")
+  T.ok(st.tw1 and st.tw2, "files written to a formatted tape")
+  T.ok(st.tq, "a program with a module runs straight from the tape")
+  -- the tape as a folder (kernel.fs over tapefs)
+  local fs2, tp = kernel.fs, sim.mountOf(sim.tapeAddr)
+  T.ok(fs2.isDirectory(tp) and fs2.isDirectory(tp .. "/game"), "tape root and folders are directories")
+  local l = fs2.list(tp .. "/game") or {}
+  T.eq(table.concat(l, ","), "lib/,main.lua", "tape folder listing")
+  T.eq(fs2.read(tp .. "/game/lib/helper.lua"), "return { x = 7 }", "read back from tape")
+  T.ok(fs2.write(tp .. "/log.txt", "a") and fs2.write(tp .. "/log.txt", "b", true) and fs2.write(tp .. "/log.txt", "c", true), "append on tape")
+  T.eq(fs2.read(tp .. "/log.txt"), "abc", "appended data")
+  T.ok(fs2.write(tp .. "/game/lib/helper.lua", "return { x = 8 }"), "overwrite on tape")
+  T.ok(fs2.rename(tp .. "/log.txt", tp .. "/log2.txt") and fs2.read(tp .. "/log2.txt") == "abc", "rename on tape")
+  T.ok(fs2.remove(tp .. "/log2.txt") and not fs2.exists(tp .. "/log2.txt"), "delete on tape")
+  local tape = fs2.tape(tp)
+  local before = tape:info()
+  T.ok(before.waste > 0, "replaced files leave reclaimable space (" .. before.waste .. " B)")
+  local freed = tape:compact()
+  T.eq(freed, before.waste, "compact frees exactly the wasted space")
+  T.eq(fs2.read(tp .. "/game/lib/helper.lua"), "return { x = 8 }", "files intact after compact")
+  T.eq(fs2.read(tp .. "/game/main.lua"):sub(1, 20), 'local gpu = componen', "first file intact after compact")
+  local big = string.rep("x", 70000)
+  local okBig, errBig = fs2.write(tp .. "/big.bin", big)
+  T.ok(not okBig and tostring(errBig):find("full", 1, true), "writing more than the tape holds fails cleanly: " .. tostring(errBig))
   local D2 = ROOT .. "/drive2"
   T.eq(host.read(D2 .. "/init.lua"), host.read(ROOT .. "/hdd/init.lua"), "/clone copied init.lua")
   T.ok(host.exists(D2 .. "/claude/app.lua") and host.exists(D2 .. "/claude/worker.lua") and host.exists(D2 .. "/claude/bios.lua"), "/clone copied the modules")
@@ -474,4 +515,44 @@ while true do n = n + 1; gpu.set(5, 5, "LOOPING " .. n); os.sleep(0.05) end
   print(string.format("workers: %d requests served, %d network messages", w.requests or 0, sim.netSent or 0))
 end
 
+
+-------------------------------------------------------------------- boot 4: signed updates (Tier 3 Data Card)
+-- The real release files from os/ are served; the manifest's signature is checked with the
+-- runner's Java ECDSA (as the Tier 3 card does), then a forged signature must be refused.
+do
+  local D = ROOT .. "/hdd/claude/data/"
+  host.remove(D .. "key.aes")
+  host.write(D .. "key.txt", "sk-ant-test-0123456789") -- plain key: the fake tier 2 KDF differs from tier 3's
+  -- install the current release files so the update finds nothing to change
+  host.write(ROOT .. "/hdd/init.lua", host.read("os/init.lua"))
+  for _, m in ipairs(MODS) do host.write(ROOT .. "/hdd/claude/" .. m .. ".lua", host.read("os/" .. m .. ".lua")) end
+  sim.dataTier3 = true
+  sim.setup({ root = ROOT, eeprom = savedEeprom, machines = {} })
+  sim.dataTier3 = nil
+  sim.eepromData = sim.hddAddr
+  local forge = false
+  sim.http = function(url)
+    local name = url:match("/os/([^/]+)$")
+    if not name then return { code = 404, chunks = {} } end
+    local data = host.read("os/" .. name)
+    if name == "manifest.sig" and forge then data = string.rep("30", 70) .. "\n" end
+    if not data then return { code = 404, chunks = {} } end
+    return { code = 200, chunks = { data } }
+  end
+  st = {}
+  sim.driver = function()
+    if sim.sees("Claude OS stopped") or sim.sees("BIOS - boot error") then return end
+    if sim.sees("How can I help?") and not st.u1 then st.u1 = true; sim.type("/update\r"); return end
+    if st.u1 and sim.sees("signature verified with the Tier 3") and not st.u2 then
+      st.ok1 = sim.sees("up to date")
+      st.u2 = true; forge = true; sim.type("/update\r"); return
+    end
+    if st.u2 and sim.sees("release signature does not match") and not st.done then st.done = true; sim.type("/reboot\r"); return end
+  end
+  local r4 = sim.boot()
+  if r4 ~= "reboot" then print(sim.screenText()) end
+  T.eq(r4, "reboot", "fourth boot ends with /reboot")
+  T.ok(st.ok1, "a correctly signed release is accepted and found up to date (signature and SHA-256 checked)")
+  T.ok(st.done, "a release with a forged signature is refused")
+end
 T.done("sim")

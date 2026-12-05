@@ -191,6 +191,12 @@ function S.settingsRows()
         return #net.workers .. " found (" .. n .. " components)  Enter: search again"
       end, act = function() S.overlay = nil; S.scanWorkers(true) end,
       hint = "Worker computers lend their components over the network. /worker-flash makes one." },
+    { label = "Update signature check", show = function()
+        local a = component.list("data")()
+        local card = a and component.proxy(a)
+        if card and card.ecdsa then return "on (Tier 3 Data Card: /update only installs signed releases)" end
+        return "off (needs a Tier 3 Data Card; files are still SHA-256 checked)"
+      end, hint = "Releases are signed on the publisher's PC; the Tier 3 Data Card checks the signature before installing." },
     { label = "Write Claude BIOS to the EEPROM", show = function() return setup.biosState() end,
       act = function() S.overlay = nil; setup.flash(S) end, hint = "Replaces the EEPROM's contents with /claude/bios.lua." },
   }
@@ -281,6 +287,7 @@ local function cmd(line)
   elseif name == "flash" then setup.flash(S)
   elseif name == "run" then S.runProgram(arg)
   elseif name == "clone" then S.clone(arg)
+  elseif name == "tape" then S.tapeCmd(arg)
   elseif name == "flash-spare" then setup.spareBios(S)
   elseif name == "workers" then S.scanWorkers(true)
   elseif name == "worker-flash" then setup.workerFlash(S)
@@ -309,7 +316,7 @@ local function cmd(line)
   S.dirty = true
 end
 
-local COMMANDS = { "/run ", "/clone ", "/flash-spare", "/new", "/compact", "/model ", "/effort ", "/mode ", "/rename ", "/cost", "/clear-tasks", "/key",
+local COMMANDS = { "/run ", "/clone ", "/tape ", "/flash-spare", "/new", "/compact", "/model ", "/effort ", "/mode ", "/rename ", "/cost", "/clear-tasks", "/key",
   "/flash", "/workers", "/worker-flash", "/update", "/log", "/lock", "/unlock", "/reboot", "/system ", "/help" }
 
 local function submit()
@@ -334,7 +341,7 @@ end
 
 -------------------------------------------------------------------- drops
 local OSFILES = { ["init.lua"] = "/init.lua", ["bios.lua"] = "/claude/bios.lua" }
-for _, m in ipairs({ "app", "agent", "api", "edit", "gfx", "http", "json", "md", "net", "setup", "store", "tools", "ui", "worker" }) do
+for _, m in ipairs({ "app", "agent", "api", "edit", "gfx", "http", "json", "md", "net", "setup", "store", "tapefs", "tools", "ui", "worker" }) do
   OSFILES[m .. ".lua"] = "/claude/" .. m .. ".lua"
 end
 
@@ -392,6 +399,65 @@ function S.installDrop(install)
   else
     S.shutdown(true)
   end
+end
+
+-------------------------------------------------------------------- /tape
+-- /tape                 list tape drives and what is on their tapes
+-- /tape format <id>     prepare a tape for files (wipes its file list)
+-- /tape compact <id>    reclaim the space of deleted or replaced files
+local function tapeDrives()
+  local out = {}
+  for _, m in ipairs(fs.mounts()) do if m.tape then out[#out + 1] = m end end
+  return out
+end
+local function findTape(id)
+  id = tostring(id or ""):gsub("^/mnt/", ""):gsub("/$", "")
+  local found
+  for _, m in ipairs(tapeDrives()) do
+    if #id >= 3 and m.addr:sub(1, #id) == id then found = m end
+  end
+  if not found and #tapeDrives() == 1 and id == "" then found = tapeDrives()[1] end
+  return found
+end
+function S.tapeCmd(arg)
+  local sub, id = arg:match("^(%S*)%s*(%S*)")
+  local drives = tapeDrives()
+  if #drives == 0 then return S.flashMsg("No Tape Drive connected", gfx.c.red) end
+  if sub == "" or sub == "list" then
+    local lines = {}
+    for _, m in ipairs(drives) do
+      local ok, i = pcall(m.tape.info, m.tape)
+      if not ok then lines[#lines + 1] = "  " .. m.path .. "  " .. tostring(i)
+      elseif not i.formatted then lines[#lines + 1] = string.format("  %s  %s: %d KB tape, not formatted (/tape format %s)", m.path, tostring(i.label or "tape"), math.floor((i.size or 0) / 1024), m.addr:sub(1, 3))
+      else
+        lines[#lines + 1] = string.format("  %s  %s: %d files, %d KB used, %d KB free, %d KB reclaimable (/tape compact)", m.path,
+          tostring(i.label or "tape"), i.files, math.floor(i.used / 1024), math.floor(i.free / 1024), math.floor(i.waste / 1024))
+      end
+    end
+    agent.note(S, S.conv, "Tape drives:\n" .. table.concat(lines, "\n"))
+  elseif sub == "format" then
+    local m = findTape(id)
+    if not m then return S.flashMsg("Which tape? /tape format <id> (see /tape)", gfx.c.red) end
+    S.confirm("Format the tape in " .. m.path .. "? Its file list is wiped; anything on it is lost.", function()
+      local ok, err = m.tape:format("Claude tape")
+      kernel.log("I", "tape format " .. tostring(ok))
+      S.flashMsg(ok and ("Tape in " .. m.path .. " is ready for files") or ("Format failed: " .. tostring(err)), ok and gfx.c.green or gfx.c.red)
+    end, { title = "Format tape", col = gfx.c.red })
+  elseif sub == "compact" then
+    local m = findTape(id)
+    if not m then return S.flashMsg("Which tape? /tape compact <id>", gfx.c.red) end
+    if S.busy then return S.flashMsg("Claude is still working") end
+    S.busy, S.t0, S.status = true, computer.uptime(), "compacting the tape"
+    S.spawn(function()
+      local freed, err = m.tape:compact(function() S.wait(0) end)
+      S.busy, S.status = false, nil
+      S.flashMsg(freed and ("Tape compacted: " .. math.floor(freed / 1024) .. " KB freed") or ("Compact failed: " .. tostring(err)),
+        freed and gfx.c.green or gfx.c.red)
+    end)
+  else
+    S.flashMsg("Usage: /tape, /tape format <id>, /tape compact <id>", gfx.c.red)
+  end
+  S.dirty = true
 end
 
 -------------------------------------------------------------------- /clone
@@ -560,6 +626,32 @@ function S.scanWorkers(report)
 end
 
 -------------------------------------------------------------------- /update
+-- Release signing key (EC P-256, X.509 DER). Releases are signed on the publisher's PC
+-- (tools/Sign.java); with a Tier 3 Data Card, /update refuses anything not signed by it.
+local UPDATE_PUBKEY = "3059301306072a8648ce3d020106082a8648ce3d0301070342000456ee202db0256db8dbfc5592b21111c9d2ae5605b84f73cdd148c26d07da6526b8cf857fbc37ffc769fcf004fe0e4875b7344e114777f62a1160ac39c32d89dc"
+local function unhex(h) return (h:gsub("%x%x", function(x) return string.char(tonumber(x, 16)) end)) end
+local function tohex(s) return (s:gsub(".", function(c) return string.format("%02x", c:byte()) end)) end
+
+-- "verified", or nil + reason. Needs a Tier 3 Data Card (ecdsa); "nocard" without one.
+function S.verifyManifest(man, sigHex)
+  local a = component.list("data")()
+  local card = a and component.proxy(a)
+  if not (card and card.ecdsa and card.deserializeKey) then return "nocard" end
+  if not sigHex or not sigHex:match("^%x+%s*$") then return nil, "the release has no signature" end
+  local ok, key = pcall(card.deserializeKey, unhex(UPDATE_PUBKEY), "ec-public")
+  if not ok or not key then return nil, "cannot load the release key: " .. tostring(key) end
+  local ok2, good = pcall(card.ecdsa, man, key, unhex(sigHex:match("%x+")))
+  if ok2 and good == true then return "verified" end
+  return nil, "the release signature does not match"
+end
+
+function S.sha256hex(data)
+  local a = component.list("data")()
+  local card = a and component.proxy(a)
+  if not (card and card.sha256) or #data > 1000000 then return nil end
+  local ok, d = pcall(card.sha256, data)
+  return ok and tohex(d) or nil
+end
 -- Downloads manifest.txt and every file it lists from settings.update_url, checks sizes and
 -- syntax, then swaps them in and reboots. Nothing changes unless every file checks out.
 function S.update()
@@ -575,14 +667,18 @@ function S.update()
     end
     local code, man, err = http.fetch(base .. "manifest.txt", nil, nil, "GET", S.wait, 30)
     if code ~= 200 or not man then return fail("manifest: " .. tostring(code or err)) end
+    local scode, sig = http.fetch(base .. "manifest.sig", nil, nil, "GET", S.wait, 30)
+    local vstate, verr = S.verifyManifest(man, scode == 200 and sig or nil)
+    if not vstate then return fail(verr .. " (nothing was installed)") end
+    kernel.log("I", "update manifest " .. vstate)
     local files = {}
     local i = 1
     while i <= #man do -- plain finds: the manifest may grow past 500 bytes
       local j = man:find("\n", i, true) or #man + 1
       local line = man:sub(i, j - 1)
       i = j + 1
-      local n, size = line:match("^(%S+)%s+(%d+)")
-      if n and n ~= "claude-install.lua" then files[#files + 1] = { name = n, size = tonumber(size) } end
+      local n, size, sha = line:match("^(%S+)%s+(%d+)%s*(%x*)")
+      if n and n ~= "claude-install.lua" then files[#files + 1] = { name = n, size = tonumber(size), sha = sha ~= "" and sha or nil } end
     end
     local changed = {}
     for i, f in ipairs(files) do
@@ -593,6 +689,8 @@ function S.update()
       local c2, data, e2 = http.fetch(base .. f.name, nil, nil, "GET", S.wait, 60)
       if c2 ~= 200 or not data then return fail(f.name .. ": " .. tostring(c2 or e2)) end
       if #data ~= f.size then return fail(f.name .. ": size " .. #data .. " ~= " .. f.size) end
+      local h = f.sha and S.sha256hex(data)
+      if h and h ~= f.sha then return fail(f.name .. ": SHA-256 does not match the manifest (nothing was installed)") end
       if f.name:sub(-4) == ".lua" and not load(data, "=" .. f.name) then return fail(f.name .. ": syntax error") end
       if fs.read(dest) ~= data then
         fs.write("/claude/update/" .. f.name, data)
@@ -601,13 +699,15 @@ function S.update()
       data = nil
     end
     S.busy, S.status = false, nil
+    local how = vstate == "verified" and "signature verified with the Tier 3 Data Card" or
+      "not signature-checked: that needs a Tier 3 Data Card"
     if #changed == 0 then
-      agent.note(S, S.conv, "Claude OS is up to date (" .. #files .. " files checked).")
+      agent.note(S, S.conv, "Claude OS is up to date (" .. #files .. " files checked; " .. how .. ").")
       return
     end
     local names = {}
     for _, f in ipairs(changed) do names[#names + 1] = f.name end
-    S.confirm("Install " .. #changed .. " updated file(s) and restart?\n" .. table.concat(names, ", "), function()
+    S.confirm("Install " .. #changed .. " updated file(s) and restart? (" .. how .. ")\n" .. table.concat(names, ", "), function()
       for _, f in ipairs(changed) do
         fs.writeSafe(f.dest, fs.read("/claude/update/" .. f.name))
         fs.remove("/claude/update/" .. f.name)
