@@ -377,6 +377,9 @@ local function buildUpload(sync)
 end
 
 local function finish(req)
+  local okc, code = pcall(req.response)
+  code = okc and tonumber(code) or nil
+  K.logStatus = (code and code >= 300) and ("failed: HTTP " .. code) or ("ok " .. (os.date("%H:%M") or ""))
   if logcfg.upload == "pastebin" then
     local ok, data = pcall(req.read, 512)
     if ok and type(data) == "string" and data:sub(1, 4) == "http" then
@@ -394,7 +397,10 @@ function K.logTick(sync)
   if not logcfg.upload or not net then return end
   if inflight then
     local ok, done = pcall(inflight.finishConnect)
-    if not ok then pcall(inflight.close); inflight = nil
+    if not ok then
+      local code = tostring(done):match("response code: (%d+)")
+      K.logStatus = "failed: " .. (code and ("HTTP " .. code) or tostring(done):sub(1, 60))
+      pcall(inflight.close); inflight = nil
     elseif done then finish(inflight); inflight = nil end
     if inflight and not sync then return end
   end
@@ -423,9 +429,24 @@ function K.loadLogConfig(s)
   if mode ~= "url" and mode ~= "gist" and mode ~= "pastebin" then mode = nil end
   if mode == "url" and (s.log_url or "") == "" then mode = nil end
   if mode == "gist" and (s.log_gist or "") == "" then mode = nil end
+  local was = logcfg.upload
   logcfg.upload = mode
   logcfg.url, logcfg.gist, logcfg.token = s.log_url, s.log_gist, s.log_token
-  logcfg.interval = tonumber(s.log_interval) or (mode == "url" and 3 or 300)
+  local iv = tonumber(s.log_interval)
+  logcfg.interval = (iv and iv > 0) and iv or (mode == "url" and 3 or 300)
+  if mode and mode ~= was then
+    upq, publog = {}, {}
+    for _, line in ipairs(logbuf) do
+      if not line:find("|D|", 1, true) then
+        local pub = public(line)
+        upq[#upq + 1] = pub
+        publog[#publog + 1] = pub
+      end
+    end
+    while #publog > 150 do table.remove(publog, 1) end
+    wantpost = true
+    K.logStatus = "waiting"
+  end
   logcfg.chat = s.log_chat or "errors"
   logcfg.chatrange = tonumber(s.log_chat_range) or 8
   logcfg.debug = s.log_debug and true or false

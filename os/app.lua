@@ -52,6 +52,12 @@ local function nextWake()
 end
 
 -------------------------------------------------------------------- helpers
+-- Restart/stop, sending any queued log lines first.
+function S.shutdown(reboot)
+  pcall(kernel.logTick, true)
+  computer.shutdown(reboot)
+end
+
 function S.flashMsg(text, col) S.flash = { text = text, col = col, t = computer.uptime() + 4 }; S.dirty = true end
 
 function S.confirm(text, fn, opts)
@@ -150,7 +156,7 @@ function S.settingsRows()
       hint = "Added to the system prompt of new chats." },
     { label = "Log to chat box", show = function() return st.log_chat end, act = function() st.log_chat = cycle({ "off", "errors", "all" }, st.log_chat); save() end,
       hint = "Needs a Computronics Chat Box. Lines land in your client's logs/latest.log. Scrubbed, but nearby players see them." },
-    { label = "Log upload", show = function() return st.log_upload end, act = function() st.log_upload = cycle({ "off", "url", "gist", "pastebin" }, st.log_upload); save() end,
+    { label = "Log upload", show = function() return st.log_upload .. ((st.log_upload ~= "off" and kernel.logStatus) and ("  (" .. kernel.logStatus .. ")") or "") end, act = function() st.log_upload = cycle({ "off", "url", "gist", "pastebin" }, st.log_upload); save() end,
       hint = "Sends scrubbed log lines (no keys, ids, paths or chat text) to log URL / gist comments / unlisted pastebin." },
     { label = "Log URL", show = function() return st.log_url ~= "" and st.log_url or "(none)" end, text = "log_url",
       hint = "For 'url': where tools/logrecv.py listens, e.g. http://your-public-ip:8778/log" },
@@ -256,7 +262,7 @@ local function cmd(line)
   elseif name == "log" then
     local ls = kernel.logLines()
     agent.note(S, conv, "Last log lines (local, not sent to Claude):\n" .. table.concat(ls, "\n", math.max(1, #ls - 25), #ls))
-  elseif name == "reboot" then computer.shutdown(true)
+  elseif name == "reboot" then S.shutdown(true)
   elseif name == "system" then
     S.settings.system_prompt = arg
     store.saveSettings(S.settings)
@@ -345,10 +351,10 @@ function S.installDrop(install)
   local hasBios = false
   for _, d in ipairs(files) do if d.base == "bios.lua" then hasBios = true end end
   if hasBios and setup.biosState() ~= "Claude BIOS (current)" then
-    S.confirm("Write the new BIOS to the EEPROM too?", function() setup.writeBios(); computer.shutdown(true) end,
-      { nofn = function() computer.shutdown(true) end })
+    S.confirm("Write the new BIOS to the EEPROM too?", function() setup.writeBios(); S.shutdown(true) end,
+      { nofn = function() S.shutdown(true) end })
   else
-    computer.shutdown(true)
+    S.shutdown(true)
   end
 end
 
@@ -407,7 +413,7 @@ function S.update()
       end
       kernel.log("I", "update installed " .. #changed .. " files")
       if setup.biosState() == "Claude BIOS (older)" then setup.writeBios() end
-      computer.shutdown(true)
+      S.shutdown(true)
     end, { title = "Update" })
   end)
 end

@@ -187,16 +187,16 @@ end
 local function topbar(S, R)
   local W = gfx.W
   gfx.fill(1, 1, W, 1, c.side)
-  local x = 2 + gfx.text(2, 1, "✻ Claude", c.accent, c.side)
-  if S.conv then x = x + gfx.text(x, 1, "  " .. S.conv.title, c.dim, c.side, W - x - 60) end
   local m = api.model(S.settings.model)
   local parts = { m.name .. " · " .. S.settings.effort }
   if S.ctx then parts[#parts + 1] = "ctx " .. fmtk(S.ctx) end
   if S.conv then parts[#parts + 1] = string.format("$%.4f", S.conv.cost or 0) end
-  parts[#parts + 1] = string.format("session $%.3f", S.sessionCost or 0)
+  parts[#parts + 1] = string.format("session $%.4f", S.sessionCost or 0)
   parts[#parts + 1] = fmtk(computer.freeMemory()) .. "B free"
   local right = table.concat(parts, "  │  ") .. " "
   local rw = gfx.width(right)
+  local x = 2 + gfx.text(2, 1, "✻ Claude", c.accent, c.side)
+  if S.conv then gfx.text(x, 1, "  " .. S.conv.title, c.dim, c.side, W - rw - x - 2) end
   gfx.text(W - rw + 1, 1, right, c.text, c.side)
   hit(W - rw + 1, 1, rw, 1, function() S.open("settings") end)
 end

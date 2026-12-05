@@ -70,10 +70,15 @@ end
 
 -------------------------------------------------------------------- responder
 local posts = {}
+local gistPosts = {}
 local script = {}
 sim.http = function(url, body, headers, method)
   if url:find("/v1/models", 1, true) then
     return { code = headers["x-api-key"] == "sk-ant-test-0123456789" and 200 or 401, chunks = { '{"data":[]}' } }
+  end
+  if url:find("api.github.com/gists/", 1, true) then
+    gistPosts[#gistPosts + 1] = { url = url, body = body, headers = headers }
+    return { code = 201, chunks = { "{}" } }
   end
   if url:find("/v1/messages", 1, true) then
     posts[#posts + 1] = { body = body, headers = headers }
@@ -196,6 +201,10 @@ T.ok(pub:find("'content'", 1, true) and pub:find("/claude/app.lua", 1, true), "c
 T.ok(not kernel.redact("x sk-ant-api03-abc y"):find("api03", 1, true), "redact removes the whole key")
 
 -------------------------------------------------------------------- boot 2: our BIOS, encrypted key, 429 retry, reopen chat
+local setPath = ROOT .. "/hdd/claude/data/settings.json"
+local st = json.decode(host.read(setPath))
+st.log_upload, st.log_gist, st.log_token = "gist", "abc123gist", "ghp_testtoken"
+host.write(setPath, json.encode(st))
 posts = {}
 local savedEeprom = sim.eepromCode
 sim.setup({ root = ROOT, eeprom = savedEeprom, eepromData = sim.hddAddr, machines = {} })
@@ -223,6 +232,19 @@ local screen2 = sim.screenText()
 T.eq(r, "reboot", "second boot ends with /reboot")
 if r ~= "reboot" then print(screen2) end
 T.eq(#posts, 2, "429 then retry")
+T.ok(#gistPosts >= 1, "log lines posted to the gist (" .. #gistPosts .. " posts)")
+if gistPosts[1] then
+  local g1 = gistPosts[1]
+  T.eq(g1.url, "https://api.github.com/gists/abc123gist/comments", "gist comments URL")
+  T.eq(g1.headers["Authorization"], "Bearer ghp_testtoken", "gist token header")
+  local all = ""
+  for _, gp in ipairs(gistPosts) do all = all .. json.decode(gp.body).body end
+  T.ok(all:find("|I|boot", 1, true) ~= nil, "boot line uploaded (lines from before the upload was enabled are included)")
+  T.ok(all:find("|I|req m=opus-5-5", 1, true) ~= nil, "request line uploaded")
+  T.ok(not all:find("sk-ant", 1, true) and not all:find("ghp_", 1, true), "no keys or tokens uploaded")
+  T.ok(not all:find("again", 1, true) and not all:find("Second answer", 1, true), "no chat text uploaded")
+  T.ok(not all:find(sim.hddAddr:sub(1, 8), 1, true), "no component addresses uploaded")
+end
 T.ok(st.unlock, "passphrase asked")
 T.ok(st.open and st.done, "old chat reopened from the sidebar")
 
