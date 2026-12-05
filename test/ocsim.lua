@@ -139,8 +139,15 @@ function gpu.bind() return true end
 function gpu.getScreen() return sim.screenAddr end
 function gpu.maxResolution() return 160, 50 end
 function gpu.getResolution() return W, H end
-function gpu.setResolution() return false end
+function gpu.setResolution(w, h)
+  if w == W and h == H then return false end
+  W, H = w, h
+  screen = newBuf(W, H); sim.screen = screen
+  sim.push("screen_resized", sim.screenAddr, W, H)
+  return true
+end
 function gpu.getViewport() return W, H end
+function gpu.maxResolutionReset() W, H = 160, 50; screen = newBuf(W, H); sim.screen = screen end
 function gpu.getDepth() return 8 end
 function gpu.maxDepth() return 8 end
 function gpu.setDepth() return 8 end
@@ -360,7 +367,9 @@ function sim.setup(opts)
   nextId = 1
   bufs, active = {}, 0
   sim.computerAddr = add("computer", { beep = function() end })
-  sim.screenAddr = add("screen", { getKeyboards = function() return { sim.kbAddr } end, isOn = function() return true end })
+  sim.screenAddr = add("screen", { getKeyboards = function() return { sim.kbAddr } end, isOn = function() return true end,
+    getAspectRatio = function() return sim.blocksW or 8, sim.blocksH or 6 end })
+  gpu.maxResolutionReset()
   sim.kbAddr = add("keyboard", {})
   sim.gpuAddr = add("gpu", gpu, gdirect)
   local eepromCode = opts.eeprom or ""

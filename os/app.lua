@@ -161,6 +161,9 @@ function S.settingsRows()
     { label = "Debug log (local only)", show = onoff("log_debug"), act = function() st.log_debug = not st.log_debug; save() end,
       hint = "More detail in /claude/data/log.txt. Debug lines never leave the computer." },
     { label = "Show sidebar", show = onoff("sidebar"), act = function() st.sidebar = not st.sidebar; save() end, hint = "F3 toggles it." },
+    { label = "Fit text to the screen", show = function() return st.fit_screen == false and "off (full GPU resolution)" or ("on (" .. gfx.W .. "x" .. gfx.H .. ")") end,
+      act = function() st.fit_screen = st.fit_screen == false; save(); kernel.fitScreen(st.fit_screen); gfx.init(); S.dirty = true end,
+      hint = "On: a resolution matching the screen's shape, so the picture fills it with no black bars." },
     { label = "API key", show = function() return S.key and (S.key:sub(1, 10) .. "…" .. S.key:sub(-4)) or "(none)" end,
       act = function() S.overlay = nil; setup.keyScreen(S) end, hint = "Enter the key again (Enter on this row)." },
     { label = "Encrypt key with a passphrase", show = function() return store.keyKind() == "aes" and "encrypted" or "plain" end,
@@ -492,7 +495,7 @@ local function handle(sig)
     else S.scroll = math.max(0, S.scroll + dir * 3) end
     S.dirty = true
   elseif ev == "drop_file" then onDrop(sig[3], sig[4] or "")
-  elseif ev == "screen_resized" then gfx.init(); S.dirty = true
+  elseif ev == "screen_resized" then kernel.fitScreen(S.settings.fit_screen); gfx.init(); S.dirty = true
   elseif ev == "component_added" or ev == "component_removed" then fs.remount()
   end
 end

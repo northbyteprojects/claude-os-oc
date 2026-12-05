@@ -436,10 +436,27 @@ end
 local gpu = component.list("gpu")()
 local screen = component.list("screen")()
 K.gpu, K.screen = gpu, screen
+-- Resolution that fills the screen blocks without black bars. From OpenComputers'
+-- ScreenRenderer: the drawable area is (blocks - 0.28125) per axis and a character is 8x16
+-- pixels, so columns / rows = 2 * (bw - 0.28125) / (bh - 0.28125). An 8x6 wall gives 135x50.
+-- fit = false uses the GPU's full resolution (160x50 with tier 3), letterboxed.
+function K.fitScreen(fit)
+  if not (gpu and screen) then return end
+  local mw, mh = invoke(gpu, "maxResolution")
+  local w, h = mw, mh
+  local ok, bw, bh = pcall(invoke, screen, "getAspectRatio")
+  if fit ~= false and ok and bw and bh then
+    local ratio = 2 * (bw - 0.28125) / (bh - 0.28125)
+    w = math.floor(mh * ratio + 0.5)
+    if w > mw then w, h = mw, math.floor(mw / ratio + 0.5) end
+    w, h = math.max(40, math.min(w, mw)), math.max(12, math.min(h, mh))
+  end
+  local cw, ch = invoke(gpu, "getResolution")
+  if cw ~= w or ch ~= h then pcall(invoke, gpu, "setResolution", w, h) end
+end
 if gpu and screen then
   pcall(invoke, gpu, "bind", screen)
-  local w, h = invoke(gpu, "maxResolution")
-  pcall(invoke, gpu, "setResolution", w, h)
+  K.fitScreen(true)
 end
 
 local function crash(err)
@@ -485,7 +502,11 @@ fs.remount()
 fs.makeDirectory("/claude/data")
 pcall(function() -- log sinks come from the settings file, so a crash during app start is still sent
   local s = fs.read("/claude/data/settings.json")
-  if s then K.loadLogConfig(require("json").decode(s)) end
+  if s then
+    local st = require("json").decode(s)
+    K.loadLogConfig(st)
+    if st.fit_screen == false then K.fitScreen(false) end
+  end
 end)
 local comps = {}
 for addr, t in component.list() do comps[#comps + 1] = t .. ":" .. addr:sub(1, 4) end

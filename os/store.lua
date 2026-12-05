@@ -16,7 +16,7 @@ local CHATS = DIR .. "chats/"
 store.defaults = {
   model = "claude-opus-5-5", effort = "high", max_tokens = 32000, show_thinking = false,
   fallbacks = true, mode = "default", auto_read_calls = true, history_kb = 128,
-  tool_result_kb = 8, system_prompt = "", sidebar = true, tasks_panel = true,
+  tool_result_kb = 8, system_prompt = "", sidebar = true, tasks_panel = true, fit_screen = true,
   log_chat = "errors", log_chat_range = 8, log_upload = "off", log_url = "", log_gist = "",
   log_token = "", log_interval = 0, log_debug = false,
   update_url = "https://raw.githubusercontent.com/northbyteprojects/claude-os-oc/main/os/",

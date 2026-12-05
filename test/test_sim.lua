@@ -171,6 +171,7 @@ end
 T.eq(host.read(ROOT .. "/hdd/home/note.txt"), "hello\nworld", "note written")
 T.eq(host.read(ROOT .. "/hdd/home/notes/hello.txt"), "hi there", "dropped file saved with its folder")
 T.ok(screen1:find("1000 stored", 1, true) ~= nil, "reply on screen")
+T.eq(#sim.screen.ch[1] .. "x" .. #sim.screen.ch, "135x50", "resolution fitted to an 8x6 screen")
 T.ok(screen1:find("Tasks  1/2", 1, true) ~= nil, "task panel shown")
 local logtxt = host.read(ROOT .. "/hdd/claude/data/log.txt") or ""
 T.ok(logtxt:find("|I|req m=opus-5-5 stop=tool_use", 1, true) ~= nil, "request logged")
@@ -211,7 +212,7 @@ sim.driver = function(s)
   if sim.sees("How can I help?") and not st.sent then st.sent = true; sim.type("again\r"); return end
   if sim.sees("Second answer.") and not sim.sees("Esc to interrupt") and not st.open then
     st.open = true
-    local x, y = sim.find("Please read the machine") -- the first chat's row in the sidebar
+    local x, y = sim.find("Please read the") -- the first chat's row in the sidebar (titles are clipped)
     sim.push("touch", sim.screenAddr, x, y, 0, "player")
     return
   end

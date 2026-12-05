@@ -147,6 +147,7 @@ end
 local hits
 local function hit(x, y, w, h, fn) hits[#hits + 1] = { x, y, x + w - 1, y + h - 1, fn } end
 function ui.click(x, y, btn)
+  if type(x) ~= "number" or type(y) ~= "number" or not hits then return false end
   for i = #hits, 1, -1 do
     local h = hits[i]
     if x >= h[1] and x <= h[3] and y >= h[2] and y <= h[4] then h[5](x, y, btn); return true end
