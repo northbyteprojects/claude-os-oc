@@ -356,7 +356,11 @@ local function datacard()
   function m.random(n) local t = {}; for i = 1, n do t[i] = string.char(math.random(0, 255)) end; return table.concat(t) end
   -- tier 3: real SHA-256 and ECDSA verification through the test runner's Java
   if sim.dataTier3 then
-    function m.sha256(s) return host.sha256(s) end
+    -- like OpenComputers' card when the network is short of energy: nil, "not enough energy"
+    function m.sha256(s)
+      if (sim.dataNoEnergy or 0) > 0 then sim.dataNoEnergy = sim.dataNoEnergy - 1; return nil, "not enough energy" end
+      return host.sha256(s)
+    end
     function m.deserializeKey(data, kind) return { kind = kind, der = data } end
     function m.ecdsa(data, key, sig) return host.ecdsaVerify(data, key.der, sig) end
   end

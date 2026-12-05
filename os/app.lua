@@ -638,19 +638,46 @@ function S.verifyManifest(man, sigHex)
   local card = a and component.proxy(a)
   if not (card and card.ecdsa and card.deserializeKey) then return "nocard" end
   if not sigHex or not sigHex:match("^%x+%s*$") then return nil, "the release has no signature" end
-  local ok, key = pcall(card.deserializeKey, unhex(UPDATE_PUBKEY), "ec-public")
-  if not ok or not key then return nil, "cannot load the release key: " .. tostring(key) end
-  local ok2, good = pcall(card.ecdsa, man, key, unhex(sigHex:match("%x+")))
-  if ok2 and good == true then return "verified" end
+  -- Data card calls return nil + reason (e.g. "not enough energy") instead of raising.
+  local key, kerr = S.cardCall(card, "deserializeKey", 20, unhex(UPDATE_PUBKEY), "ec-public")
+  if not key then return nil, "cannot load the release key: " .. tostring(kerr) end
+  local good, gerr = S.cardCall(card, "ecdsa", 20 + #man * 0.1, man, key, unhex(sigHex:match("%x+")))
+  if good == true then return "verified" end
+  if good == nil and gerr then return nil, "the Data Card could not check the signature: " .. tostring(gerr) end
   return nil, "the release signature does not match"
 end
 
+-- Calls a Data Card method. The card takes its energy from the network's stored energy
+-- (SHA-256: 6 + 0.1 per byte by default, so 4 kEU for a 40 KB file) and answers
+-- nil, "not enough energy" when short: then wait for the network to refill, up to ~60 s.
+-- Returns the result, or nil + reason.
+function S.cardCall(card, method, need, ...)
+  local err
+  for _ = 1, 30 do
+    local ok, r, e = pcall(card[method], ...)
+    if ok and r ~= nil then return r end
+    err = tostring(ok and e or r)
+    if not err:find("energy", 1, true) then return nil, err end
+    if computer.maxEnergy() < need then
+      return nil, string.format("not enough energy: this needs %.0f, but the network stores at most %.0f (add a Capacitor)", need, computer.maxEnergy())
+    end
+    kernel.log("W", string.format("data card %s waits for energy need=%.0f have=%.0f", method, need, computer.energy()))
+    S.status = string.format("waiting for energy for the Data Card (%.0f needed, %.0f stored)", need, computer.energy())
+    S.dirty = true
+    S.wait(2)
+  end
+  return nil, string.format("%s (waited a minute; the network has %.0f of %.0f stored)", err, computer.energy(), computer.maxEnergy())
+end
+
+-- SHA-256 as hex, or nil + reason ("nocard" without a Data Card).
 function S.sha256hex(data)
   local a = component.list("data")()
   local card = a and component.proxy(a)
-  if not (card and card.sha256) or #data > 1000000 then return nil end
-  local ok, d = pcall(card.sha256, data)
-  return ok and tohex(d) or nil
+  if not (card and card.sha256) then return nil, "nocard" end
+  if #data > 1000000 then return nil, "file too large for the Data Card" end
+  local d, err = S.cardCall(card, "sha256", 6 + #data * 0.1, data)
+  if type(d) ~= "string" then return nil, err or "no answer" end
+  return tohex(d)
 end
 -- Downloads manifest.txt and every file it lists from settings.update_url, checks sizes and
 -- syntax, then swaps them in and reboots. Nothing changes unless every file checks out.
@@ -689,8 +716,12 @@ function S.update()
       local c2, data, e2 = http.fetch(base .. f.name, nil, nil, "GET", S.wait, 60)
       if c2 ~= 200 or not data then return fail(f.name .. ": " .. tostring(c2 or e2)) end
       if #data ~= f.size then return fail(f.name .. ": size " .. #data .. " ~= " .. f.size) end
-      local h = f.sha and S.sha256hex(data)
-      if h and h ~= f.sha then return fail(f.name .. ": SHA-256 does not match the manifest (nothing was installed)") end
+      if f.sha then
+        local h, herr = S.sha256hex(data)
+        if h and h ~= f.sha then return fail(f.name .. ": SHA-256 does not match the manifest (nothing was installed)") end
+        -- A signed manifest only covers the files through their hashes: no hash, no install.
+        if not h and herr ~= "nocard" then return fail(f.name .. ": " .. tostring(herr) .. " (nothing was installed)") end
+      end
       if f.name:sub(-4) == ".lua" and not load(data, "=" .. f.name) then return fail(f.name .. ": syntax error") end
       if fs.read(dest) ~= data then
         fs.write("/claude/update/" .. f.name, data)

@@ -542,17 +542,29 @@ do
   st = {}
   sim.driver = function()
     if sim.sees("Claude OS stopped") or sim.sees("BIOS - boot error") then return end
-    if sim.sees("How can I help?") and not st.u1 then st.u1 = true; sim.type("/update\r"); return end
+    if sim.sees("How can I help?") and not st.u1 then
+      st.u1 = true
+      sim.dataNoEnergy = 3 -- the card is short of energy at first: /update must wait, not crash
+      sim.type("/update\r"); return
+    end
     if st.u1 and sim.sees("signature verified with the Tier 3") and not st.u2 then
-      st.ok1 = sim.sees("up to date")
+      st.ok1 = sim.sees("up to date") and sim.dataNoEnergy == 0
       st.u2 = true; forge = true; sim.type("/update\r"); return
     end
-    if st.u2 and sim.sees("release signature does not match") and not st.done then st.done = true; sim.type("/reboot\r"); return end
+    if st.u2 and sim.sees("release signature does not match") and not st.u3 then
+      st.forged = true
+      st.u3 = true; forge = false; sim.dataNoEnergy = 100000; sim.type("/update\r"); return
+    end
+    if st.u3 and sim.sees("waited a minute") and not st.done then
+      st.noenergy = sim.sees("nothing was installed")
+      st.done = true; sim.dataNoEnergy = nil; sim.type("/reboot\r"); return
+    end
   end
   local r4 = sim.boot()
   if r4 ~= "reboot" then print(sim.screenText()) end
   T.eq(r4, "reboot", "fourth boot ends with /reboot")
   T.ok(st.ok1, "a correctly signed release is accepted and found up to date (signature and SHA-256 checked)")
-  T.ok(st.done, "a release with a forged signature is refused")
+  T.ok(st.forged, "a release with a forged signature is refused")
+  T.ok(st.noenergy, "when the Data Card never gets the energy for SHA-256, /update stops with the reason and installs nothing")
 end
 T.done("sim")
