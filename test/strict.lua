@@ -120,8 +120,20 @@ unicode = {
   lower = string.lower, upper = string.upper,
 }
 
+-- ---------------------------------------------------------------- sandbox
+-- machine.lua's sandbox has no collectgarbage (allowGC=false in the GTNH config), dofile,
+-- loadfile, package, io, os.exit/getenv/remove/rename/execute/tmpname, and only
+-- debug.getinfo/traceback/getlocal/getupvalue. Remove them here too.
+local real_gc = collectgarbage
+collectgarbage, dofile, loadfile, package, io = nil, nil, nil, nil, nil
+for _, k in ipairs({ "exit", "getenv", "remove", "rename", "execute", "tmpname", "setlocale" }) do os[k] = nil end
+do
+  local keep = { getinfo = true, traceback = true, getlocal = true, getupvalue = true }
+  for k in pairs(debug) do if not keep[k] then debug[k] = nil end end
+end
+
 -- ---------------------------------------------------------------- test helpers
-T = { failures = 0, count = 0 }
+T = { failures = 0, count = 0, gc = real_gc }
 function T.load(name)
   local src = host.read("os/" .. name .. ".lua")
   assert(src, "missing os/" .. name .. ".lua")

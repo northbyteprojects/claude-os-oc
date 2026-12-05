@@ -225,7 +225,19 @@ sim.driver = function(s)
     sim.push("touch", sim.screenAddr, x, y, 0, "player")
     return
   end
-  if st.open and sim.sees("1000 stored") and not st.done then st.done = true; sim.type("/reboot\r"); return end
+  if st.open and sim.sees("1000 stored") and not st.back then
+    st.back = true
+    local x, y = sim.find("+ New chat") -- new chat, then back to the old one (crashed in game once)
+    sim.push("touch", sim.screenAddr, x, y, 0, "player")
+    return
+  end
+  if st.back and sim.sees("How can I help?") and not st.again then
+    st.again = true
+    local x, y = sim.find("Please read the")
+    sim.push("touch", sim.screenAddr, x, y, 0, "player")
+    return
+  end
+  if st.again and sim.sees("1000 stored") and not st.done then st.done = true; sim.type("/reboot\r"); return end
 end
 r = sim.boot()
 local screen2 = sim.screenText()

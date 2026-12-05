@@ -82,8 +82,7 @@ end
 function S.openChat(id)
   if S.busy then return S.flashMsg("Claude is still working (Esc to interrupt)") end
   if S.conv and S.conv.id == id then return end
-  S.conv = nil
-  collectgarbage()
+  S.conv = nil -- (no collectgarbage: not in the sandbox)
   local conv, err = store.load(id)
   if not conv then
     kernel.log("E", "load chat: " .. tostring(err))

@@ -61,7 +61,7 @@ computer = {}
 function computer.address() return sim.computerAddr end
 function computer.tmpAddress() return sim.tmpAddr end
 function computer.totalMemory() return 2 * 1024 * 1024 end
-function computer.freeMemory() return math.max(0, 2 * 1024 * 1024 - math.floor((collectgarbage("count") - (sim.memBase or 0)) * 1024)) end
+function computer.freeMemory() return math.max(0, 2 * 1024 * 1024 - math.floor((T.gc("count") - (sim.memBase or 0)) * 1024)) end
 function computer.uptime() return sim.clock end
 function computer.realTime() return sim.clock end
 function computer.energy() return 10000 end
@@ -362,8 +362,8 @@ end
 function sim.setup(opts)
   sim.comps, sim.queue, sim.requests, sim.clock, sim.steps = {}, {}, {}, 0, 0
   computer.getBootAddress, computer.setBootAddress = nil, noBoot -- undo the last BIOS
-  collectgarbage()
-  sim.memBase = collectgarbage("count")
+  T.gc()
+  sim.memBase = T.gc("count")
   nextId = 1
   bufs, active = {}, 0
   sim.computerAddr = add("computer", { beep = function() end })

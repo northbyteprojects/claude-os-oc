@@ -9,7 +9,7 @@ tools.lua 20669
 agent.lua 18495
 ui.lua 21934
 setup.lua 10978
-app.lua 24981
+app.lua 25005
 init.lua 20781
 bios.lua 3798
 claude-install.lua 6083
